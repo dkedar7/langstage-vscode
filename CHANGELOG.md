@@ -2,6 +2,18 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.5.49] - 2026-11-30
+
+Sidecar only; the extension is unchanged.
+
+### Fixed
+- **Every panel turn works with OpenAI-compatible models** (gh #193). With an agent on
+  `ChatOpenAI` (OpenAI, OpenRouter, vLLM, Ollama), every other turn failed with
+  `RuntimeError: Event loop is closed`: each turn ran on a new event loop that was
+  closed afterwards, and the OpenAI SDK's cached client keeps its connections bound to
+  the loop that opened them. The sidecar now runs every turn of a session on one loop.
+  Cancel and the quiet teardown are unchanged.
+
 ## [0.5.48] - 2026-11-24
 
 Sidecar only; the extension is unchanged.
