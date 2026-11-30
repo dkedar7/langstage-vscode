@@ -18,6 +18,8 @@ Requires the ``agui`` extra::
 """
 from __future__ import annotations
 
+import asyncio
+import threading
 from typing import Any, AsyncIterator, Callable, Dict
 
 _IMPORT_HINT = 'the AG-UI path needs the agui extra: pip install "langstage-vscode[agui]"'
@@ -43,6 +45,25 @@ def ensure_agui_available() -> None:
         from langstage_core.agui import build_agent  # noqa: F401
     except ImportError as e:  # pragma: no cover - only without the extra
         raise RuntimeError(_IMPORT_HINT) from e
+
+
+_loops = threading.local()
+
+
+def _session_loop() -> "asyncio.AbstractEventLoop":
+    """One event loop per thread, reused by every turn of the session (gh #193).
+
+    A fresh loop per turn, closed afterwards, broke every other turn for agents on
+    ``ChatOpenAI`` with "RuntimeError: Event loop is closed": the OpenAI SDK's cached
+    async HTTP client keeps pooled keep-alive connections bound to the loop that
+    opened them, so the next turn's request tripped over the dead loop (the turn
+    after that worked again, once the stale connections were dropped). The sidecar
+    runs turns on one thread, so one loop serves the whole session.
+    """
+    loop = getattr(_loops, "loop", None)
+    if loop is None or loop.is_closed():
+        loop = _loops.loop = asyncio.new_event_loop()
+    return loop
 
 
 def build_session_agent(
@@ -152,9 +173,10 @@ def stream_events_sync(
     is what makes ``cancel`` abort real work promptly instead of only relabelling the
     turn's natural-completion frame. Left ``None`` (every non-stdio caller) the pump
     is byte-identical to before: a plain blocking ``__anext__`` per frame."""
-    import asyncio
-
-    loop = asyncio.new_event_loop()
+    loop = _session_loop()
+    # Tasks already on the session loop before this turn (normally none) are not this
+    # turn's to cancel in the teardown below.
+    before = set(asyncio.all_tasks(loop))
     agen = agui_events(
         agent, message, thread_id, resume=resume, max_result_len=max_result_len,
         extractors=extractors,
@@ -190,7 +212,7 @@ def stream_events_sync(
         # still-pending task and let it unwind FIRST, so by the time we aclose there is
         # nothing driving the inner generators and the teardown stays silent.
         try:
-            pending = [t for t in asyncio.all_tasks(loop) if not t.done()]
+            pending = [t for t in asyncio.all_tasks(loop) - before if not t.done()]
             for task in pending:
                 task.cancel()
             if pending:
@@ -201,8 +223,5 @@ def stream_events_sync(
             loop.run_until_complete(agen.aclose())
         except Exception:  # noqa: BLE001 - best-effort teardown
             pass
-        try:
-            loop.run_until_complete(loop.shutdown_asyncgens())
-        except Exception:  # noqa: BLE001
-            pass
-        loop.close()
+        # The loop is NOT closed (nor ``shutdown_asyncgens``-ed, which would make it
+        # refuse new async generators): the next turn reuses it (gh #193).
