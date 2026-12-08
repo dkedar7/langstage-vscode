@@ -1992,7 +1992,11 @@ class _GuardedStdout:
         return getattr(self._stream, name)
 
 
-def _move_wire_off_fd1(stream: Any) -> tuple[Any, Callable[[], None]]:
+def _no_restore(reattach: bool = True) -> None:
+    """``_move_wire_off_fd1``'s restore when nothing moved."""
+
+
+def _move_wire_off_fd1(stream: Any) -> tuple[Any, Callable[..., None]]:
     """Give stdout's writes their own fd and point fd 1 at stderr (gh #189).
 
     stdout is the frame wire (or the one-shot reply). gh #187 swaps ``sys.stdout``
@@ -2005,23 +2009,26 @@ def _move_wire_off_fd1(stream: Any) -> tuple[Any, Callable[[], None]]:
     stream, which writes exactly as ``stream`` did (same encoding, error handler and
     newline translation).
 
-    Returns ``(wire, restore)``. ``restore`` flushes the wire and puts the original fd
-    1 back, so an in-process caller (a test) is left as it was. When ``stream`` isn't
+    Returns ``(wire, restore)``. ``restore`` flushes and closes the wire and puts the
+    original fd 1 back, so an in-process caller (a test) is left as it was.
+    ``restore(reattach=False)`` closes the wire but leaves fd 1 on stderr, for a
+    process that is about to exit: what agent code prints after the last frame (an
+    ``atexit`` hook, a daemon thread) still goes to stderr (gh #195). When ``stream`` isn't
     the process's real fd 1 (a test double, captured output), nothing moves and
     ``(stream, no-op)`` comes back.
     """
     try:
         if stream.fileno() != 1:
-            return stream, lambda: None
+            return stream, _no_restore
         stream.flush()
         wire_fd = os.dup(1)
     except (AttributeError, OSError, ValueError):
-        return stream, lambda: None
+        return stream, _no_restore
     try:
         os.dup2(2, 1)
     except OSError:
         os.close(wire_fd)
-        return stream, lambda: None
+        return stream, _no_restore
     # newline=None writes os.linesep, as the interpreter's own stdout does, so the
     # frames on the wire are byte-for-byte what they were.
     wire = open(  # noqa: SIM115 - closed by restore()
@@ -2030,15 +2037,16 @@ def _move_wire_off_fd1(stream: Any) -> tuple[Any, Callable[[], None]]:
         buffering=1 if getattr(stream, "line_buffering", False) else -1,
     )
 
-    def restore() -> None:
+    def restore(reattach: bool = True) -> None:
         try:
             wire.flush()
         except (OSError, ValueError):
             pass
-        try:
-            os.dup2(wire_fd, 1)
-        except OSError:
-            pass
+        if reattach:
+            try:
+                os.dup2(wire_fd, 1)
+            except OSError:
+                pass
         try:
             wire.close()
         except (OSError, ValueError):
@@ -2130,8 +2138,11 @@ def main(argv: list[str] | None = None) -> int:
             pass
         return 0
     finally:
+        # gh #195: the process is about to exit, but agent code can still print: an
+        # atexit hook, a daemon thread. Close the wire and leave fd 1 on stderr, so that
+        # output lands on stderr instead of after the last frame on stdout.
         sys.stdout = original
-        restore()
+        restore(reattach=False)
 
 
 def _main(argv: list[str] | None = None) -> int:
@@ -2459,12 +2470,18 @@ def _main(argv: list[str] | None = None) -> int:
     # gh #191: only the sidecar reads the command pipe. The reader gets its own fd and
     # fd 0 / sys.stdin become devnull, so an agent or child that reads stdin sees EOF
     # instead of swallowing the panel's next command.
+    # gh #195: and only the sidecar writes the frame wire, whenever the agent's code
+    # prints. #187 diverted Python-level prints during a turn only, so a background
+    # thread, an asyncio task that outlived its turn or a flush thread printing between
+    # turns glued onto the next frame. For the whole loop, sys.stdout is stderr; run()
+    # writes frames to the wire captured here.
     commands, restore_stdin = _move_commands_off_fd0(sys.stdin)
     try:
-        served = run(
-            graph, commands, sys.stdout, spec=spec,
-            enable_cancel=True, extractors=extractors, configurable=configurable,
-        )
+        with agent_stdout_to_stderr() as wire:
+            served = run(
+                graph, commands, wire, spec=spec,
+                enable_cancel=True, extractors=extractors, configurable=configurable,
+            )
     finally:
         restore_stdin()
     # gh #158: a spec that loads but can't be served (an uncompiled StateGraph, a factory
