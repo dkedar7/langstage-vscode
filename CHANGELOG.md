@@ -2,6 +2,19 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.5.50] - 2026-12-08
+
+Sidecar only; the extension is unchanged.
+
+### Fixed
+- **What agent code prints between turns goes to stderr too** (gh #195). Since 0.5.46
+  (gh #187), prints during a turn went to stderr, but between turns `sys.stdout` was the
+  frame wire again. A background thread a tool started, an asyncio task that outlived
+  its turn, a tracer's flush thread or an `atexit` hook printed onto the NDJSON stdout,
+  and a partial line (a progress bar) glued onto the next frame, which the panel then
+  dropped. Now only the sidecar writes the wire for the whole session, and at exit
+  stdout stays on stderr, so the agent's output lands on stderr whenever it's printed.
+
 ## [0.5.49] - 2026-11-30
 
 Sidecar only; the extension is unchanged.
