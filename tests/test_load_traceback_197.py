@@ -39,7 +39,7 @@ def _run(project, args, *, env_debug=None, toml_debug=False, stdin=None):
     return subprocess.run(
         [sys.executable, "-m", "langstage_vscode", *args],
         cwd=project, env=env, input=stdin, capture_output=True, text=True,
-        encoding="utf-8", timeout=120,
+        encoding="utf-8", timeout=120, check=False,
     )
 
 
