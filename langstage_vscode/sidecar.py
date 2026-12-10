@@ -79,6 +79,20 @@ PROTOCOL_VERSION = 1
 CAPABILITIES = ("message", "decision", "cancel", "shutdown", "checkpointer")
 
 
+def _load_traceback() -> str | None:
+    """The active exception's traceback when debug is on, else None (gh #197).
+
+    ``main()`` folds ``--traceback``, ``LANGSTAGE_DEBUG`` and the toml ``debug`` key into
+    ``LANGSTAGE_DEBUG`` before the agent loads, so the env var is the one gate. Call it
+    inside the ``except`` block of a failed load.
+    """
+    if os.environ.get("LANGSTAGE_DEBUG", "").strip().lower() not in ("1", "true", "yes", "on"):
+        return None
+    import traceback
+
+    return traceback.format_exc()
+
+
 def _handshake() -> dict[str, Any]:
     """The ``version`` / ``protocol`` / ``capabilities`` fields of ``ready`` and of the
     ``--selfcheck --json`` verdict (gh #89)."""
@@ -1035,7 +1049,9 @@ def _selfcheck(
         graph = _load_spec(spec, base_dir=base_dir)
     except Exception as exc:  # noqa: BLE001 — reported as the verdict
         return verdict(
-            False, f"agent spec {spec!r} failed to load: {type(exc).__name__}: {exc}"
+            False,
+            f"agent spec {spec!r} failed to load: {type(exc).__name__}: {exc}",
+            traceback=_load_traceback(),  # gh #197
         )
 
     # 2. Runnable check — the sharp case: it loaded, but it isn't a CompiledGraph.
@@ -2327,7 +2343,7 @@ def _main(argv: list[str] | None = None) -> int:
         safe_write(text + "\n", sys.stdout)
         return 0
 
-    def fail(msg: str, code: int = EXIT_FAIL) -> int:
+    def fail(msg: str, code: int = EXIT_FAIL, traceback: str | None = None) -> int:
         # gh #78 / #84: --message and --repl are the human/CLI front doors — in TEXT mode
         # they keep stdout the clean reply channel and route diagnostics to STDERR as
         # `error: <msg>`, and --json is the switch for raw frames. gh #78 gave the
@@ -2337,11 +2353,22 @@ def _main(argv: list[str] | None = None) -> int:
         # stdout, poisoning a captured `reply=$(... --message ...)` (gh #84). The raw stdio
         # protocol loop the extension drives (no --message/--repl) still gets the stdout
         # NDJSON `error` frame — exactly what that consumer wants — and so does --json.
+        # gh #197: a load failure under debug carries its traceback, on stderr after the
+        # error line and as a "traceback" field on the frame. None otherwise.
+        tb_text = (traceback if traceback.endswith("\n") else traceback + "\n") if traceback else ""
         if (args.message is not None or args.repl) and not args.json:
             safe_write(f"error: {msg}\n", sys.stderr)
+            if tb_text:
+                safe_write(tb_text, sys.stderr)
             sys.stderr.flush()
             return code
-        sys.stdout.write(json.dumps({"type": "error", "error": msg}) + "\n")
+        frame = {"type": "error", "error": msg}
+        if tb_text:
+            frame["traceback"] = traceback
+            # The panel shows the message; the output channel (stderr) gets the location.
+            safe_write(tb_text, sys.stderr)
+            sys.stderr.flush()
+        sys.stdout.write(json.dumps(frame) + "\n")
         sys.stdout.flush()
         return code
 
@@ -2429,12 +2456,13 @@ def _main(argv: list[str] | None = None) -> int:
         graph = _load_spec(spec, base_dir=base_dir)
     except Exception as exc:  # noqa: BLE001
         msg = f"failed to load agent {spec!r}: {type(exc).__name__}: {exc}"
+        load_tb = _load_traceback()
         # gh #78: a load failure honors the same front-door contract as every other
         # `fail()` site — `error: <msg>` on STDERR in text mode (identical in shape to the
         # runtime-error path, `_OneShotSink`), the JSON frame under --json, and the stdout
         # NDJSON frame on the raw stdio loop. That routing now lives in fail() itself (gh
         # #84), so this path is just a fail() call like the others.
-        return fail(msg)
+        return fail(msg, traceback=load_tb)
 
     # One-shot: drive a single turn and print the reply, then exit — no interactive
     # command loop, no caller-crafted NDJSON + shutdown line (gh #48).

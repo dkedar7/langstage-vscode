@@ -2,6 +2,20 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.5.51] - 2026-12-10
+
+Sidecar only; the extension is unchanged.
+
+### Fixed
+- **Debug mode shows where an agent crashed while loading** (gh #197). `--traceback`,
+  `LANGSTAGE_DEBUG=1` and `debug = true` showed the crash location only for an error
+  during a turn (gh #83). An error raised while importing the agent, or anything it
+  imports, printed just `KeyError: 'api_base'`. With debug on, `--message`, `--repl` and
+  `--selfcheck` now print the traceback on stderr after the error line;
+  `--selfcheck --json` and the stdio loop's startup `error` frame carry a `traceback`
+  field, and the stdio loop also writes it to stderr for the output channel. With
+  debug off, the output is unchanged.
+
 ## [0.5.50] - 2026-12-08
 
 Sidecar only; the extension is unchanged.
