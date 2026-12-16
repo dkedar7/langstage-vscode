@@ -4,6 +4,19 @@ Changes to the LangStage VS Code extension. The Python sidecar (`langstage-vscod
 PyPI) is released separately; its changes, and this history in full, are in the
 [repository CHANGELOG](https://github.com/dkedar7/langstage-vscode/blob/main/CHANGELOG.md).
 
+## [0.6.8] - 2026-12-16
+
+Needs no new sidecar.
+
+### Fixed
+- **`langstage.agentSpec` takes the same variables as `langstage.pythonPath`** (gh #199).
+  `"${workspaceFolder}/backend/agent.py:graph"` was passed to the sidecar literally and
+  failed as `Agent file not found: <ws>/${workspaceFolder}/...`, so a team couldn't commit
+  both settings the same way. `${workspaceFolder}`, `${workspaceFolder:<name>}` (an agent
+  in another folder of a multi-root workspace), `${userHome}`, `${env:<NAME>}` and a
+  leading `~` now expand; the `:attr` part is kept. An unknown variable or folder name is
+  refused by name before anything starts.
+
 ## [0.6.7] - 2026-11-15
 
 Needs no new sidecar.

@@ -49,7 +49,10 @@ Any other message is echoed back.
 ## Run your agent
 
 Set **`langstage.agentSpec`** to your agent: `path/to/agent.py:graph` or
-`package.module:graph`. A relative path resolves against the workspace folder. The agent
+`package.module:graph`. A relative path resolves against the workspace folder, and the
+same variables as `langstage.pythonPath` work, for example
+`"${workspaceFolder}/backend/agent.py:graph"` or `${workspaceFolder:<name>}` in a
+multi-root workspace. The agent
 is any LangGraph `CompiledGraph`, for example from `deepagents`:
 
 ```python
@@ -76,7 +79,7 @@ folder, shows the root the panel and `@langstage` use.
 
 | Setting | What it does | Default |
 |---|---|---|
-| `langstage.agentSpec` | Your agent, as `path/to/agent.py:graph` or `module:graph`. Empty falls back to `LANGSTAGE_AGENT_SPEC` or `langstage.toml`. | _(empty)_ |
+| `langstage.agentSpec` | Your agent, as `path/to/agent.py:graph` or `module:graph`. Takes the same variables as `langstage.pythonPath`. Empty falls back to `LANGSTAGE_AGENT_SPEC` or `langstage.toml`. | _(empty)_ |
 | `langstage.pythonPath` | The Python interpreter that runs the sidecar. It must have `langstage-vscode` installed. Accepts `${workspaceFolder}`, `${workspaceFolder:<name>}`, `${userHome}`, `${env:<NAME>}` and a leading `~`; a relative path is resolved against the workspace folder; a venv's folder stands for its interpreter. | _(empty: the workspace's `.venv` or `venv`, else `python` on `PATH`)_ |
 
 A value like `"langstage.pythonPath": "${workspaceFolder}/.venv"` works on every OS, so a

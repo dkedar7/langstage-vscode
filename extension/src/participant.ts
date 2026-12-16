@@ -96,7 +96,7 @@ export async function handler(
   const metadata: Record<string, unknown> = { [SESSION_KEY]: sessionId };
   const result: vscode.ChatResult = { metadata };
 
-  const { python, interpreter, agentSpec, workspace } = readLaunchConfig();
+  const { python, interpreter, agentSpec, agentSpecError, workspace } = readLaunchConfig();
 
   // HITL: `/approve`, `/reject`, `/respond`, `/edit` answer the interrupt this
   // conversation is paused on, as a `decision` on the same session, and the resumed
@@ -151,6 +151,7 @@ export async function handler(
   try {
     // gh #178: an interpreter setting that can't be expanded says so, and spawns nothing.
     if (interpreter.error) throw new Error(interpreter.error);
+    if (agentSpecError) throw new Error(agentSpecError); // gh #199
     const sc = getOrCreateClient(python, interpreter.how, agentSpec, workspace);
     const turn = await runTurn(sc, sessionId, command, stream, token);
     // A turn that ends on an interrupt leaves the conversation paused. So does a

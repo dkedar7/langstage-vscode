@@ -32,11 +32,12 @@ export class PanelController implements vscode.WebviewViewProvider, vscode.Dispo
       // storageUri, and conversations last only as long as the window.
       store: new ConversationStore(storageUri?.scheme === 'file' ? storageUri.fsPath : undefined),
       createClient: ({ demo }) => {
-        const { python, interpreter, agentSpec, workspace } = readLaunchConfig();
+        const { python, interpreter, agentSpec, agentSpecError, workspace } = readLaunchConfig();
         return new SidecarClient({
           python,
           pythonHow: interpreter.how,
-          launchError: interpreter.error,
+          // The demo ignores the agent spec, so only a real agent is held up by it (gh #199).
+          launchError: interpreter.error ?? (demo ? undefined : agentSpecError),
           ...sidecarLaunch(workspace, agentSpec, demo ? 'tools' : undefined),
           // gh #89: warn (once per interpreter) about an outdated sidecar.
           onReady: (info) => outdatedSidecarWarnings.check(python, info),

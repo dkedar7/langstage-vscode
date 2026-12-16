@@ -3,7 +3,13 @@
 // No vscode and no real filesystem: `npm test`.
 import { test } from 'node:test';
 import * as assert from 'node:assert/strict';
-import { PythonInputs, expandVariables, interpreterNotFoundMessage, resolvePython } from '../pythonPath';
+import {
+  PythonInputs,
+  expandVariables,
+  interpreterNotFoundMessage,
+  resolveAgentSpec,
+  resolvePython,
+} from '../pythonPath';
 
 function posix(extra: Partial<PythonInputs> = {}, files: string[] = []): PythonInputs {
   return {
@@ -179,4 +185,44 @@ test('the not-found message names the interpreter, where it came from and the wa
   assert.match(m, /^Python interpreter not found: \/work\/app\/\.venv\/bin\/python \(from langstage\.pythonPath\)\./);
   assert.match(m, /leave it empty to use the workspace's \.venv/);
   assert.match(interpreterNotFoundMessage('python', undefined), /^Python interpreter not found: python\. /);
+});
+
+// ── langstage.agentSpec takes the same variables (gh #199) ─────────────────
+
+test('agentSpec: ${workspaceFolder} is expanded and the :attr part is kept', () => {
+  assert.deepEqual(resolveAgentSpec('${workspaceFolder}/backend/agent.py:graph', posix()), {
+    spec: '/work/app/backend/agent.py:graph',
+  });
+  assert.deepEqual(resolveAgentSpec('${workspaceFolder}\\agent.py:graph', windows()), {
+    spec: 'C:\\work\\app\\agent.py:graph',
+  });
+});
+
+test('agentSpec: a named folder, ~, ${userHome} and ${env:...} expand too', () => {
+  const multi = posix({
+    folders: [
+      { name: 'app', path: '/work/app' },
+      { name: 'agents', path: '/work/agents' },
+    ],
+    env: { AGENT_DIR: '/srv/agents' },
+  });
+  assert.equal(resolveAgentSpec('${workspaceFolder:agents}/a.py:graph', multi).spec, '/work/agents/a.py:graph');
+  assert.equal(resolveAgentSpec('~/agents/a.py:graph', multi).spec, '/home/me/agents/a.py:graph');
+  assert.equal(resolveAgentSpec('${userHome}/a.py:graph', multi).spec, '/home/me/a.py:graph');
+  assert.equal(resolveAgentSpec('${env:AGENT_DIR}/a.py:graph', multi).spec, '/srv/agents/a.py:graph');
+});
+
+test('agentSpec: plain specs pass through untouched', () => {
+  for (const spec of ['', 'agent.py:graph', 'my_pkg.agent:graph', 'C:\\work\\agent.py:graph', '/abs/a.py:graph']) {
+    assert.deepEqual(resolveAgentSpec(spec, posix()), { spec });
+  }
+});
+
+test('agentSpec: an unknown variable or folder is refused by name', () => {
+  const bad = resolveAgentSpec('${workspaceRoot}/a.py:graph', posix());
+  assert.match(bad.error ?? '', /langstage\.agentSpec uses \$\{workspaceRoot\}, which isn't supported here/);
+  const missing = resolveAgentSpec('${workspaceFolder:nope}/a.py:graph', posix());
+  assert.match(missing.error ?? '', /no workspace folder is named "nope" \(open: app\)/);
+  const noFolder = resolveAgentSpec('${workspaceFolder}/a.py:graph', posix({ folders: [] }));
+  assert.match(noFolder.error ?? '', /no folder is open/);
 });

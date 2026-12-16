@@ -158,3 +158,25 @@ export function interpreterNotFoundMessage(python: string, how: string | undefin
     `\${workspaceFolder}/.venv), or leave it empty to use the workspace's .venv.`
   );
 }
+
+export interface AgentSpecChoice {
+  /** What to pass as `--agent`: the setting with its variables expanded. */
+  spec: string;
+  /** The value can't be used (an unknown variable, no such folder): don't spawn. */
+  error?: string;
+}
+
+/**
+ * `langstage.agentSpec` with the same variables as `langstage.pythonPath` expanded
+ * (gh #199), so `${workspaceFolder}/backend/agent.py:graph` works and
+ * `${workspaceFolder:<name>}` reaches an agent in another folder of a multi-root
+ * workspace. Only `${...}` and a leading `~` change, so the `:attr` part and a
+ * `module:attr` spec pass through as written. A relative path is left for the sidecar,
+ * which runs in the first workspace folder.
+ */
+export function resolveAgentSpec(raw: string, inputs: PythonInputs, name = 'langstage.agentSpec'): AgentSpecChoice {
+  if (!raw) return { spec: raw };
+  const expanded = expandVariables(raw, inputs, name);
+  if (!expanded.ok) return { spec: raw, error: expanded.error };
+  return { spec: expanded.value };
+}
