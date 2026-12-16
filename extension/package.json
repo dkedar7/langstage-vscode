@@ -2,7 +2,7 @@
   "name": "langstage-vscode",
   "displayName": "LangStage",
   "description": "Chat with your LangGraph agent in VS Code, Cursor, VSCodium and other VS Code-based editors, with or without Copilot. The VS Code stage of the LangStage family.",
-  "version": "0.6.7",
+  "version": "0.6.8",
   "publisher": "dkedar7",
   "engines": {
     "vscode": "^1.95.0"
@@ -127,7 +127,7 @@
         "langstage.agentSpec": {
           "type": "string",
           "default": "",
-          "description": "Agent spec 'path/to/agent.py:graph' or 'module:graph' to run. Leave empty to fall back to LANGSTAGE_AGENT_SPEC or the project's langstage.toml. (Legacy deepagent.agentSpec is still read as a fallback.)"
+          "description": "Agent spec 'path/to/agent.py:graph' or 'module:graph' to run. Accepts ${workspaceFolder}, ${workspaceFolder:<name>}, ${userHome}, ${env:NAME} and a leading ~, like langstage.pythonPath. Leave empty to fall back to LANGSTAGE_AGENT_SPEC or the project's langstage.toml. (Legacy deepagent.agentSpec is still read as a fallback.)"
         },
         "langstage.pythonPath": {
           "type": "string",

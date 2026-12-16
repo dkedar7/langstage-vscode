@@ -159,7 +159,7 @@ In VS Code settings:
 
 | Setting | Description | Default |
 |---|---|---|
-| `langstage.agentSpec` | Your agent, as `path/to/agent.py:graph` or `module:graph` | _(falls back to `LANGSTAGE_AGENT_SPEC` / `langstage.toml`)_ |
+| `langstage.agentSpec` | Your agent, as `path/to/agent.py:graph` or `module:graph`; takes the same variables as `langstage.pythonPath` (extension 0.6.8+) | _(falls back to `LANGSTAGE_AGENT_SPEC` / `langstage.toml`)_ |
 | `langstage.pythonPath` | Python interpreter that has `langstage-vscode` installed | _(the workspace's `.venv`, else `python`)_ |
 
 **Which Python runs the sidecar** (extension 0.6.7+). Usually you set nothing: with

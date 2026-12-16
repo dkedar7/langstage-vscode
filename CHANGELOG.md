@@ -2,6 +2,19 @@
 
 All notable changes to this project will be documented in this file.
 
+## [Extension 0.6.8] - 2026-12-16
+
+Extension only; the sidecar is unchanged.
+
+### Fixed
+- **`langstage.agentSpec` takes the same variables as `langstage.pythonPath`** (gh #199).
+  `"${workspaceFolder}/backend/agent.py:graph"` was passed to the sidecar literally and
+  failed as `Agent file not found: <ws>/${workspaceFolder}/...`, so a team couldn't commit
+  both settings the same way. `${workspaceFolder}`, `${workspaceFolder:<name>}` (an agent
+  in another folder of a multi-root workspace), `${userHome}`, `${env:<NAME>}` and a
+  leading `~` now expand; the `:attr` part is kept. An unknown variable or folder name is
+  refused by name before anything starts.
+
 ## [0.5.51] - 2026-12-10
 
 Sidecar only; the extension is unchanged.
