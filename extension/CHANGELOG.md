@@ -4,6 +4,20 @@ Changes to the LangStage VS Code extension. The Python sidecar (`langstage-vscod
 PyPI) is released separately; its changes, and this history in full, are in the
 [repository CHANGELOG](https://github.com/dkedar7/langstage-vscode/blob/main/CHANGELOG.md).
 
+## [0.6.9] - 2026-12-24
+
+Needs no new sidecar.
+
+### Fixed
+- **Tool cards keep their height once the conversation scrolls** (gh #201). When the
+  transcript grew taller than the panel, every tool card collapsed to a 2px line (only its
+  borders), and an opened card stayed that way.
+- **A later turn that reuses a tool call id gets its own card** (gh #202). The keyless demo
+  names every call `demo_lookup_1`, so the second "use a tool" showed no card and wrote its
+  result into the first turn's card, beside the first turn's arguments. Tool cards are now
+  matched within the current turn only (as the web UI does since langstage 0.13.69); a call
+  resumed after an approval still completes its own card.
+
 ## [0.6.8] - 2026-12-16
 
 Needs no new sidecar.

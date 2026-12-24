@@ -119,6 +119,9 @@ code, pre { font-family: var(--ls-mono); font-size: 0.92em; }
 
 /* ---------------------------------------------------------------- transcript */
 .ls-transcript { flex: 1; overflow-y: auto; padding: 10px 12px 4px; display: flex; flex-direction: column; gap: 8px; }
+/* gh #201: the transcript scrolls; its items never shrink. A tool card (overflow: hidden)
+   has a 0 minimum height as a flex item, so it collapsed to its borders on overflow. */
+.ls-transcript > * { flex-shrink: 0; }
 .ls-empty { margin: auto; text-align: center; padding: 24px 12px; max-width: 320px; }
 .ls-empty-title { font-weight: 600; font-size: 1.1em; margin-bottom: 4px; }
 

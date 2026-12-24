@@ -264,8 +264,11 @@ export function reduceFrame(conv: ConversationView, frame: Frame): ConversationV
       // After an approval, the resumed turn re-announces the call it paused in, with
       // the same id. Keep the one card so its tool_end completes it; a second card
       // used to take the result and leave the first one spinning.
+      // Only this turn's cards count (gh #202): a later turn may reuse an earlier id
+      // (the demo's `demo_lookup_1`, an agent with fixed ids) and still needs its own card.
       const known = asString(frame.id);
-      if (known !== undefined && conv.items.some((it) => it.kind === 'tool' && it.id === known)) {
+      const from = turnStart(conv.items);
+      if (known !== undefined && conv.items.some((it, i) => i >= from && it.kind === 'tool' && it.id === known)) {
         return conv;
       }
       const id = known ?? `tool-${conv.nextKey}`;
@@ -286,7 +289,8 @@ export function reduceFrame(conv: ConversationView, frame: Frame): ConversationV
         errorMessage: asString(frame.error_message) ?? null,
         durationMs: typeof frame.duration_ms === 'number' ? frame.duration_ms : null,
       };
-      const idx = findLastIndex(conv.items, (it) => it.kind === 'tool' && it.id === id);
+      const from = turnStart(conv.items);
+      const idx = findLastIndex(conv.items, (it, i) => i >= from && it.kind === 'tool' && it.id === id);
       if (idx < 0) {
         // A tool_end with no tool_start (e.g. a snapshot-path tool): still show it.
         return push(conv, {
@@ -310,9 +314,10 @@ export function reduceFrame(conv: ConversationView, frame: Frame): ConversationV
       // call of that tool (core emits extraction right after that call's tool_end).
       const id = asString(frame.id);
       const toolName = asString(frame.tool_name);
+      const from = turnStart(next.items);
       const idx = findLastIndex(
         next.items,
-        (it) => it.kind === 'tool' && (id !== undefined ? it.id === id : it.name === toolName),
+        (it, i) => i >= from && it.kind === 'tool' && (id !== undefined ? it.id === id : it.name === toolName),
       );
       if (idx >= 0) {
         const items = next.items.slice();
@@ -420,7 +425,13 @@ function stringify(x: unknown): string {
   return typeof x === 'string' ? x : JSON.stringify(x, null, 2);
 }
 
-function findLastIndex<T>(arr: T[], pred: (x: T) => boolean): number {
-  for (let i = arr.length - 1; i >= 0; i--) if (pred(arr[i])) return i;
+function findLastIndex<T>(arr: T[], pred: (x: T, i: number) => boolean): number {
+  for (let i = arr.length - 1; i >= 0; i--) if (pred(arr[i], i)) return i;
   return -1;
+}
+
+/** Index of the first item of the current turn: the one after the last user message
+ * (gh #202). An approval adds no user item, so a resumed call still finds its card. */
+function turnStart(items: Item[]): number {
+  return findLastIndex(items, (it) => it.kind === 'user') + 1;
 }

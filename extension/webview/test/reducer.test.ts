@@ -16,6 +16,7 @@ import {
   pendingInterrupt,
   reduce,
   reduceFrame,
+  reduceLogEntry,
 } from '../state/reducer';
 
 const C = 'c1';
@@ -335,4 +336,29 @@ test('gh #152: memory is durable only when the ready frame said so', () => {
     status: { phase: 'ready', checkpointer: { kind: 'SqliteSaver', durable: true } },
   });
   assert.equal(memoryIsDurable(s.status), true);
+});
+
+test('gh #202: a later turn that reuses a call id gets its own card; the earlier card keeps its result', () => {
+  const turn = (q: string): Frame[] => [
+    { type: 'tool_start', id: 'demo_lookup_1', name: 'demo_lookup', args: { query: q } },
+    { type: 'tool_end', id: 'demo_lookup_1', name: 'demo_lookup', result: { query: q }, status: 'success' },
+    {
+      type: 'extraction', id: 'demo_lookup_1', tool_name: 'demo_lookup', extracted_type: 'data', data: { q },
+    },
+    { type: 'turn_end' },
+  ];
+  let conv = reduceLogEntry(fresh(), { kind: 'user', text: 'use a tool' });
+  conv = fold(conv, turn('one'));
+  conv = reduceLogEntry(conv, { kind: 'user', text: 'use a tool, second turn' });
+  conv = fold(conv, turn('two'));
+  const tools = conv.items.filter((it) => it.kind === 'tool');
+  assert.equal(tools.length, 2);
+  const [a, b] = tools;
+  assert.ok(a.kind === 'tool' && b.kind === 'tool');
+  assert.deepEqual(a.args, { query: 'one' });
+  assert.match(a.result ?? '', /"one"/);
+  assert.deepEqual(a.extraction?.data, { q: 'one' });
+  assert.deepEqual(b.args, { query: 'two' });
+  assert.match(b.result ?? '', /"two"/);
+  assert.deepEqual(b.extraction?.data, { q: 'two' });
 });

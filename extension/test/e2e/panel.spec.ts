@@ -47,6 +47,28 @@ test('streams a reply and pairs the tool card', async ({ page }) => {
   await expect(tool).toContainText('Extracted · demo_fact');
 });
 
+test('gh #201/#202: every turn gets its own tool card, and cards keep their height once the transcript scrolls', async ({ page }) => {
+  await openPanel(page, 'demo');
+  // The demo gives every call the id demo_lookup_1, so each turn reuses the last turn's id.
+  for (let i = 1; i <= 6; i++) {
+    await send(page, `use a tool, turn ${i}`);
+    await expect(page.locator('.ls-msg-assistant')).toHaveCount(i);
+    await idle(page);
+  }
+  const tools = page.locator('.ls-tool');
+  await expect(tools).toHaveCount(6);
+  const overflows = await page
+    .locator('.ls-transcript')
+    .evaluate((e) => e.scrollHeight > e.clientHeight);
+  expect(overflows, 'the transcript scrolls').toBe(true);
+  const heights = await tools.evaluateAll((els) => els.map((e) => Math.round(e.getBoundingClientRect().height)));
+  for (const h of heights) expect(h, `card heights ${heights}`).toBeGreaterThan(20);
+  // The first turn's card still shows the first turn's result.
+  await tools.first().locator('.ls-tool-head').click();
+  await expect(tools.first()).toContainText('turn 1');
+  await expect(tools.first()).not.toContainText('turn 6');
+});
+
 test('reasoning streams into its own collapsed block', async ({ page }) => {
   await openPanel(page, 'demo');
   await send(page, 'think about it');
