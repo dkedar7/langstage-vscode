@@ -2,6 +2,19 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.5.52] - 2026-12-24
+
+Sidecar only; the extension is unchanged.
+
+### Fixed
+- **`SqliteSaver` and `PostgresSaver` work** (gh #205). The README names them for memory
+  that survives a reload, but the sidecar drives the graph through LangGraph's async API
+  and those savers have only sync methods: every turn failed with `NotImplementedError:
+  The SqliteSaver does not support async methods`, while `ready` reported
+  `"durable": true`. When a saver's async method isn't implemented, the sidecar now
+  answers the call with the sync one. The README has a copy-paste SQLite recipe and says
+  why `AsyncSqliteSaver` built at import doesn't work.
+
 ## [Extension 0.6.8] - 2026-12-16
 
 Extension only; the sidecar is unchanged.
