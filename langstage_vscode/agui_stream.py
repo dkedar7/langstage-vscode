@@ -82,7 +82,69 @@ def build_session_agent(
     from langstage_core.agui import build_agent
 
     config = {"configurable": dict(configurable)} if configurable else None
-    return build_agent(graph, name=name, config=config)
+    agent = build_agent(graph, name=name, config=config)
+    bridge_sync_checkpointer(getattr(getattr(agent, "graph", None), "checkpointer", None))
+    return agent
+
+
+# A checkpointer's async methods and the sync ones that stand in for them (gh #205).
+_SYNC_FOR_ASYNC = (
+    ("aget_tuple", "get_tuple"),
+    ("aput", "put"),
+    ("aput_writes", "put_writes"),
+    ("adelete_thread", "delete_thread"),
+)
+
+
+def bridge_sync_checkpointer(saver: Any) -> None:
+    """Let a sync-only checkpointer serve the sidecar's async turns (gh #205).
+
+    Turns run through LangGraph's async API, but ``SqliteSaver`` and ``PostgresSaver``
+    implement only the sync methods: every turn failed with ``NotImplementedError: The
+    SqliteSaver does not support async methods``. Each async method is wrapped so that,
+    when it raises ``NotImplementedError``, the call is answered by the sync method.
+    A saver whose async methods work never reaches the fallback.
+
+    The sync call runs on the event loop's own thread, not in a worker thread: the
+    sidecar serves one person, a local database call is short, and a ``sqlite3``
+    connection made at import with the default ``check_same_thread=True`` keeps working.
+    """
+    if saver is None or isinstance(saver, bool) or getattr(saver, "_ls_sync_bridge", False):
+        return
+    for async_name, sync_name in _SYNC_FOR_ASYNC:
+        orig, sync = getattr(saver, async_name, None), getattr(saver, sync_name, None)
+        if orig is not None and sync is not None:
+            setattr(saver, async_name, _with_sync_fallback(orig, sync))
+    orig_list, sync_list = getattr(saver, "alist", None), getattr(saver, "list", None)
+    if orig_list is not None and sync_list is not None:
+
+        async def alist(*a: Any, **k: Any) -> AsyncIterator[Any]:
+            started = False
+            try:
+                async for item in orig_list(*a, **k):
+                    started = True
+                    yield item
+            except NotImplementedError:
+                if started:
+                    raise
+                for item in sync_list(*a, **k):
+                    yield item
+
+        saver.alist = alist
+    try:
+        saver._ls_sync_bridge = True
+    except Exception:  # noqa: BLE001 - a saver that refuses attributes is just not marked
+        pass
+
+
+def _with_sync_fallback(orig: Callable[..., Any], sync: Callable[..., Any]) -> Callable[..., Any]:
+    async def call(*a: Any, **k: Any) -> Any:
+        try:
+            return await orig(*a, **k)
+        except NotImplementedError:
+            return sync(*a, **k)
+
+    return call
 
 
 async def agui_events(

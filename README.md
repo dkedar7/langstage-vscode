@@ -693,6 +693,22 @@ spec isn't a runnable graph), `ready` has the handshake but no `checkpointer`, a
 > one session across turns, so you can verify this in-process memory behavior from the
 > CLI without hand-crafting the protocol.
 
+For memory that survives a reload or a new process, compile the graph with a SQLite
+saver (`pip install langgraph-checkpoint-sqlite`):
+
+```python
+import sqlite3
+from langgraph.checkpoint.sqlite import SqliteSaver
+
+graph = builder.compile(checkpointer=SqliteSaver(sqlite3.connect("memory.db")))
+```
+
+Sync savers such as `SqliteSaver` and `PostgresSaver` need sidecar 0.5.52 or later; before
+that every turn failed with `NotImplementedError: The SqliteSaver does not support async
+methods` (gh #205). Use the sync saver rather than `AsyncSqliteSaver`: an async saver
+can't be built when the module is imported (there is no running event loop yet), and one
+built with `asyncio.run(...)` keeps its connection thread alive, so the sidecar never exits.
+
 ## Development
 
 ```bash
