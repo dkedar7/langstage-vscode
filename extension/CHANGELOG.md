@@ -4,6 +4,16 @@ Changes to the LangStage VS Code extension. The Python sidecar (`langstage-vscod
 PyPI) is released separately; its changes, and this history in full, are in the
 [repository CHANGELOG](https://github.com/dkedar7/langstage-vscode/blob/main/CHANGELOG.md).
 
+## [0.6.10] - 2026-12-25
+
+### Docs
+- **The README's agent example runs as written, and says where the API key comes from**
+  (gh #208). The only example was `create_deep_agent(...)`, which needs a package the
+  install doesn't include and fails on the literal `...`. Both READMEs now show a keyless
+  graph that runs on the base install, a real-model one with its `pip install` line, and
+  that the editor's environment (not your terminal's) reaches the agent: call
+  `load_dotenv()` in the agent file or start the editor from a shell that has the key.
+
 ## [0.6.9] - 2026-12-24
 
 Needs no new sidecar.

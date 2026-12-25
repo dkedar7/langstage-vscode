@@ -2,6 +2,18 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.5.53] / [Extension 0.6.10] - 2026-12-25
+
+READMEs only; no code changes.
+
+### Docs
+- **The README's agent example runs as written, and says where the API key comes from**
+  (gh #208). The only example was `create_deep_agent(...)`, which needs a package the
+  install doesn't include and fails on the literal `...`. Both READMEs now show a keyless
+  graph that runs on the base install, a real-model one with its `pip install` line, and
+  that the editor's environment (not your terminal's) reaches the agent: call
+  `load_dotenv()` in the agent file or start the editor from a shell that has the key.
+
 ## [Extension 0.6.9] - 2026-12-24
 
 Extension only; the sidecar is unchanged.
