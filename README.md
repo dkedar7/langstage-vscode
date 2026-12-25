@@ -353,14 +353,44 @@ You can still drive `decision` over the raw stdio protocol directly
 the VS Code extension sends when you click a decision button in the chat (see
 [Answering an interrupt from the chat](#answering-an-interrupt-from-the-chat)).
 
-Your agent is any LangGraph `CompiledGraph` (e.g. from `deepagents`), exported
-under the name in the spec:
+Your agent is any LangGraph `CompiledGraph`, exported under the name in the spec
+(`langstage.agentSpec = "my_agent.py:graph"`). This one runs as written:
 
 ```python
-# my_agent.py
-from deepagents import create_deep_agent
-graph = create_deep_agent(...)   # -> langstage.agentSpec = "my_agent.py:graph"
+# my_agent.py: a plain LangGraph graph; runs on the base install, no key needed
+from langchain_core.messages import AIMessage
+from langgraph.graph import END, START, MessagesState, StateGraph
+
+def respond(state):
+    return {"messages": [AIMessage(f"You said: {state['messages'][-1].content}")]}
+
+g = StateGraph(MessagesState)
+g.add_node("respond", respond)
+g.add_edge(START, "respond")
+g.add_edge("respond", END)
+graph = g.compile()
 ```
+
+With a real model, for example `deepagents` with Anthropic:
+
+```python
+# my_agent.py: a real model (pip install deepagents langchain-anthropic python-dotenv)
+from dotenv import load_dotenv
+
+load_dotenv()  # reads ANTHROPIC_API_KEY from the project's .env
+
+from deepagents import create_deep_agent
+
+graph = create_deep_agent(model="anthropic:claude-sonnet-4-6")
+```
+
+**Where the API key comes from.** The extension starts the sidecar with the editor's
+own environment, not your terminal's: a key you `export` in a terminal works for
+`langstage-vscode-sidecar --selfcheck` there, but an editor that is already open doesn't
+see it, and LangStage doesn't read a `.env` for you. Either call `load_dotenv()` at the top
+of the agent file, as above, or start the editor from a shell that has the key (`code .`).
+Restart the editor after changing its environment. More agents: the
+[quickstart](https://dkedar7.github.io/langstage-docs/getting-started/quickstart/).
 
 ### Exit codes
 
