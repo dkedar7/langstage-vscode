@@ -27,7 +27,7 @@ export function App() {
   }, []);
 
   const conv = state.activeId ? state.conversations[state.activeId] : undefined;
-  const paused = pendingInterrupt(conv);
+  const paused = pendingInterrupt(conv, memoryIsDurable(state.status));
 
   return (
     <div className="ls-app">

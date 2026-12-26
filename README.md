@@ -454,7 +454,9 @@ against the real sidecar running `--demo=tools`. No Copilot, no API key.*
   still has the conversation, and the note is not shown (extension 0.6.1 with sidecar
   0.5.34 or later, which reports the checkpointer in its `ready` frame; with an older
   sidecar the note is always shown). A request that was still waiting for your decision
-  can't be answered after a reload; send a new message instead.
+  stays answerable after a reload with a durable checkpointer (sidecar 0.5.54 and
+  extension 0.6.11 or later); with an in-memory one it died with the old process, so
+  send a new message instead.
 - The status line shows the sidecar starting, ready, or failed with its startup error. With no
   agent configured it offers **Open settings** and **Try the demo** (the keyless
   `--demo=tools` agent, for that session only). A sidecar that speaks a newer protocol than
@@ -508,9 +510,11 @@ conversation's session, and the resumed turn streams into the chat like any othe
 - An interrupt that asks about several actions at once gets the same decision for each.
 - While the agent is paused, a plain message is not sent (it could not reach the agent).
   The chat shows the buttons again instead.
-- The pending interrupt lives in the sidecar process. If that process restarts (a
-  settings change, a reload) before you answer, the decision is refused with
-  `no interrupt pending`; start a new message.
+- With an in-memory checkpointer the pending interrupt lives in the sidecar process. If
+  that process restarts (a settings change, a reload) before you answer, the decision is
+  refused with `no interrupt pending`; start a new message. With a durable checkpointer
+  the saved thread is still paused, and since sidecar 0.5.54 a new sidecar reads it, so
+  the decision is accepted.
 
 ## Sidecar protocol
 
@@ -666,7 +670,12 @@ spec isn't a runnable graph), `ready` has the handshake but no `checkpointer`, a
 > answers a `message` whose `content` isn't a string (gh #113), and a `message` sent to
 > a session that is **paused on an interrupt** (gh #134): a new message would not
 > resume it (the turn would just re-interrupt and the message would never reach the
-> agent), so answer the interrupt with a `decision` instead. A `message`/`decision`
+> agent), so answer the interrupt with a `decision` instead. "Paused" includes a thread
+> a durable checkpointer saved before the sidecar restarted: the first command for a
+> session reads its saved thread (sidecar 0.5.54, gh #211). When that read isn't
+> possible (an async-only checkpointer), the message is acked and the turn's
+> `interrupt` and `complete` frames carry `"message_dropped": true` (langstage-core
+> 1.0.79): the message was not delivered. A `message`/`decision`
 > whose `session_id` isn't a string is rejected the same way, but its `turn_end`
 > carries **no** `session_id` (the bad value is not echoed back); a `cancel` with a
 > non-string `session_id` gets a bare `error` (gh #122).

@@ -4,6 +4,21 @@ Changes to the LangStage VS Code extension. The Python sidecar (`langstage-vscod
 PyPI) is released separately; its changes, and this history in full, are in the
 [repository CHANGELOG](https://github.com/dkedar7/langstage-vscode/blob/main/CHANGELOG.md).
 
+## [0.6.11] - 2026-12-26
+
+### Fixed
+- **The panel keeps following the conversation** (gh #210). It stopped following on its
+  own when more content rendered before its own scroll event arrived, so the approval
+  card could land below the view while the box said "Answer the request above". Only a
+  scroll that moves up stops following now, reaching the end starts it again, and
+  sending a message follows again.
+- **A pending request survives a reload with a durable checkpointer** (gh #211). The card
+  said "No longer pending: the agent restarted" although the saved thread was still
+  paused, and a message sent then was not delivered. With a durable checkpointer the card
+  stays live and Approve/Reject work (needs sidecar 0.5.54); with an in-memory one it
+  expires as before. A message core reports as not delivered (`message_dropped`) now
+  says so in the transcript.
+
 ## [0.6.10] - 2026-12-25
 
 ### Docs

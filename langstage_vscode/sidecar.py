@@ -403,6 +403,8 @@ def run(
     # core #227: the pending interrupt frame itself, so a decision's shape (an ``edit``
     # needs ``edited_action``, a ``respond`` a ``message``) is checked before the ACK too.
     pending_frames: dict[str, dict] = {}
+    # gh #211: sessions whose saved thread was already checked for a pending interrupt.
+    checked_sessions: set[str] = set()
 
     while True:
         raw = intake.next_command()
@@ -446,6 +448,17 @@ def run(
                 emit({"type": "turn_end"})
             continue
         config = {"configurable": {"thread_id": session_id}}
+        # gh #211: the first time this process sees a session, its saved thread may
+        # already be paused (the sidecar restarted with a durable checkpointer). Track
+        # that interrupt as pending, so a `decision` answers it and a `message` is
+        # refused by the gh #134 guard instead of being acked and not delivered.
+        if (ctype in ("message", "decision") and session_id not in checked_sessions
+                and session_id not in pending_interrupts):
+            checked_sessions.add(session_id)
+            saved = _saved_interrupt(agui_agent, session_id)
+            if saved is not None:
+                pending_interrupts[session_id] = _interrupt_allowed(saved)
+                pending_frames[session_id] = saved
 
         agui_message: str | None = None
         agui_resume: Any = None
@@ -672,6 +685,38 @@ def _thread_head(agent: Any, session_id: str) -> Any:
         return _NO_ROLLBACK
     cfg = getattr(snap, "config", None) or {}
     return cfg if cfg.get("configurable", {}).get("checkpoint_id") else None
+
+
+def _saved_interrupt(agent: Any, session_id: str) -> dict[str, Any] | None:
+    """The interrupt the session's saved thread is paused on, as an ``interrupt`` frame.
+
+    ``None`` when the thread isn't paused, has no checkpoint, or can't be read here
+    (no graph, or an async-only checkpointer with no sync ``get_state``). A sidecar
+    tracks pending interrupts from the frames it emitted, so after a restart (a window
+    reload) with a durable checkpointer it didn't know the thread was still paused: a
+    ``decision`` was refused as "no interrupt pending" and a ``message`` was acked and
+    then not delivered (gh #211). This reads the checkpoint instead.
+    """
+    graph = getattr(agent, "graph", None)
+    if graph is None or getattr(graph, "checkpointer", None) is None:
+        return None
+    try:
+        snap = graph.get_state({"configurable": {"thread_id": session_id}})
+    except Exception:  # noqa: BLE001 - e.g. an async-only saver: fall back to frames
+        return None
+    interrupts = [i for task in (getattr(snap, "tasks", None) or ())
+                  for i in (getattr(task, "interrupts", None) or ())]
+    if not interrupts:
+        return None
+    from langstage_core.agui import _normalize_interrupt
+
+    try:
+        action_requests, review_configs, allowed = _normalize_interrupt(
+            getattr(interrupts[0], "value", None))
+    except Exception:  # noqa: BLE001 - an unreadable value: fall back to frames
+        return None
+    return {"type": "interrupt", "action_requests": action_requests,
+            "review_configs": review_configs, "allowed_decisions": allowed}
 
 
 def _rollback_thread(agent: Any, session_id: str, head: Any) -> None:
