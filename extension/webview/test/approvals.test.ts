@@ -2,7 +2,7 @@
 import { test } from 'node:test';
 import * as assert from 'node:assert/strict';
 import type { Frame, HostToWebview, LogEntry } from '../../src/shared/panelProtocol';
-import { PanelState, initialState, reduce } from '../state/reducer';
+import { PanelState, initialState, interruptExpired, pendingInterrupt, reduce } from '../state/reducer';
 
 const C = 'c1';
 
@@ -101,14 +101,57 @@ test('a host-side error while pending is a transcript error, not a refusal', () 
   assert.equal(conv.pending?.error, undefined);
 });
 
-test('memory_reset expires the pending interrupt and marks where memory stops', () => {
+test('memory_reset expires the pending interrupt (in-memory checkpointer) and marks where memory stops', () => {
   let s = paused();
   s = reduce(s, frameMsg({ type: 'memory_reset', source: 'panel' }));
   const conv = s.conversations[C];
+  assert.equal(pendingInterrupt(conv, false), undefined);
+  const card = conv.items.find((i) => i.kind === 'interrupt');
+  assert.ok(card && card.kind === 'interrupt' && interruptExpired(conv, card, false));
+  assert.equal(conv.items[conv.items.length - 1].kind, 'memoryReset');
+});
+
+test('gh #211: with a durable checkpointer the request stays answerable after a restart', () => {
+  let s = paused();
+  s = reduce(s, frameMsg({ type: 'memory_reset', source: 'panel' }));
+  let conv = s.conversations[C];
+  const card = conv.items.find((i) => i.kind === 'interrupt');
+  assert.ok(card && card.kind === 'interrupt');
+  assert.equal(pendingInterrupt(conv, true)?.key, card.key);
+  assert.equal(interruptExpired(conv, card, true), false);
+
+  s = reduce(s, { v: 1, type: 'decision', conversationId: C, decisions: [{ type: 'approve' }], at: 2 });
+  s = reduce(s, frameMsg({ type: 'ack', ref: 'decision' }));
+  conv = s.conversations[C];
   assert.equal(conv.pending, undefined);
+  const answered = conv.items.find((i) => i.kind === 'interrupt');
+  assert.ok(answered && answered.kind === 'interrupt');
+  assert.deepEqual(answered.answer, [{ type: 'approve' }]);
+});
+
+test("gh #211: a restarted request the new sidecar can't find expires, so a message can go", () => {
+  let s = paused();
+  s = reduce(s, frameMsg({ type: 'memory_reset', source: 'panel' }));
+  s = reduce(s, { v: 1, type: 'decision', conversationId: C, decisions: [{ type: 'approve' }], at: 2 });
+  s = reduce(s, frameMsg({ type: 'error', error: "no interrupt pending for session 'vscode-1'" }));
+  s = reduce(s, frameMsg({ type: 'turn_end' }));
+  const conv = s.conversations[C];
+  assert.equal(pendingInterrupt(conv, true), undefined);
   const card = conv.items.find((i) => i.kind === 'interrupt');
   assert.ok(card && card.kind === 'interrupt' && card.expired);
-  assert.equal(conv.items[conv.items.length - 1].kind, 'memoryReset');
+});
+
+test("gh #211: core's message_dropped says the message was not delivered", () => {
+  let s = restored();
+  s = reduce(s, { v: 1, type: 'user', conversationId: C, text: 'do not write a report', at: 1 });
+  for (const f of [{ type: 'ack', ref: 'message' }, { ...ASK, message_dropped: true }, { type: 'turn_end' }]) {
+    s = reduce(s, frameMsg(f));
+  }
+  const conv = s.conversations[C];
+  const notice = conv.items.find((i) => i.kind === 'notice');
+  assert.ok(notice && notice.kind === 'notice');
+  assert.match(notice.text, /not delivered/);
+  assert.ok(conv.pending, 'the request is live');
 });
 
 test('restore replays decisions: the answered card and the pending one come back the same', () => {

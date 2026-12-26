@@ -28,10 +28,13 @@ type Form = { kind: 'reject' | 'respond'; text: string } | { kind: 'edit'; index
 export function InterruptCard({
   item,
   pending,
+  expired = false,
   busy,
   onDecide,
 }: {
   item: InterruptItem;
+  /** It can no longer be answered (the agent restarted and lost it). */
+  expired?: boolean;
   /** Set when this card is the conversation's pending interrupt. */
   pending: Pending | undefined;
   /** A turn is queued or running in this conversation. */
@@ -191,7 +194,7 @@ export function InterruptCard({
           <StatusMark status="success" /> {describeAnswer(item.answer)}
         </div>
       )}
-      {item.expired && (
+      {expired && (
         <div className="ls-muted">
           No longer pending: the agent restarted, so this request can't be answered. Send a new
           message to carry on.

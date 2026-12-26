@@ -71,6 +71,12 @@ export interface Pending {
   sent?: Array<Record<string, unknown>>;
   /** The sidecar refused the last answer (`error → turn_end`, no `ack`); still pending. */
   error?: string;
+  /**
+   * The sidecar restarted since it was asked (gh #211). With a durable checkpointer the
+   * saved thread is still paused on it, so it stays answerable; otherwise it died with
+   * the old process. See {@link pendingInterrupt}.
+   */
+  restarted?: boolean;
 }
 
 export type TurnPhase = 'idle' | 'queued' | 'running';
@@ -337,22 +343,39 @@ export function reduceFrame(conv: ConversationView, frame: Frame): ConversationV
       return { ...conv, items, pending: undefined };
     }
     case 'interrupt': {
-      const next = push(conv, { kind: 'interrupt', key: 0, frame });
-      return { ...next, pending: { key: conv.nextKey, frame } };
+      // A request asked again replaces one left over from before a restart.
+      let base = conv.pending?.restarted ? expire(conv) : conv;
+      // gh #211: the message this turn carried was not delivered (core's
+      // `message_dropped`): the thread was already paused on this request.
+      if (frame.message_dropped === true) {
+        base = push(base, {
+          kind: 'notice',
+          key: 0,
+          text: 'Your message was not delivered: the agent is still waiting for your decision on the request below. Answer it, then send your message again.',
+        });
+      }
+      const next = push(base, { kind: 'interrupt', key: 0, frame });
+      return { ...next, pending: { key: base.nextKey, frame } };
     }
     case 'memory_reset': {
-      // The sidecar was replaced: an unanswered interrupt died with it.
+      // The sidecar was replaced. An unanswered interrupt stays pending, marked as from
+      // before the restart: a durable checkpointer still has it (gh #211), an in-memory
+      // one lost it (pendingInterrupt() decides, from the status).
       const p = conv.pending;
-      const items = p
-        ? conv.items.map((it) => (it.kind === 'interrupt' && it.key === p.key ? { ...it, expired: true } : it))
-        : conv.items;
-      // A call that was waiting on it will never finish either.
-      return push(closeTools({ ...conv, items, pending: undefined }, 'cancelled'), { kind: 'memoryReset', key: 0 });
+      const pending = p ? { ...p, sent: undefined, error: undefined, restarted: true } : undefined;
+      // A call that was waiting on it will never finish in this form either.
+      const closed = closeTools({ ...conv, pending: undefined }, 'cancelled');
+      return push({ ...closed, pending }, { kind: 'memoryReset', key: 0 });
     }
     case 'error':
       // The sidecar refused what answered the pending interrupt (gh #117 / #134):
       // `error → turn_end` with no `ack`. The interrupt stays pending, so the card
       // stays live and shows why.
+      // A request from before a restart that the new sidecar doesn't know about (it
+      // couldn't read the saved thread): it can't be answered, so let a message through.
+      if (conv.pending?.restarted && /^no interrupt pending/.test(asString(frame.error) ?? '')) {
+        return expire(conv);
+      }
       if (conv.pending && frame.source !== 'panel') {
         return {
           ...conv,
@@ -377,6 +400,16 @@ export function reduceFrame(conv: ConversationView, frame: Frame): ConversationV
       // ack, ready, usage and anything newer: nothing to render.
       return conv;
   }
+}
+
+/** The pending request can no longer be answered: mark its card and stop waiting on it. */
+function expire(conv: ConversationView): ConversationView {
+  const p = conv.pending;
+  if (!p) return conv;
+  const items = conv.items.map((it) =>
+    it.kind === 'interrupt' && it.key === p.key ? { ...it, expired: true } : it,
+  );
+  return { ...conv, items, pending: undefined };
 }
 
 /** A turn ended without the sidecar accepting the decision in flight: it wasn't sent. */
@@ -406,9 +439,25 @@ export function normalizeTodos(data: unknown): TodoItem[] {
   });
 }
 
-/** The interrupt the conversation is paused on, if any. */
-export function pendingInterrupt(conv: ConversationView | undefined): Pending | undefined {
-  return conv?.pending;
+/**
+ * The interrupt the conversation is paused on, if any. One asked before the sidecar
+ * restarted is still pending only with a durable checkpointer (gh #211): the saved
+ * thread is paused on it and the new sidecar answers it.
+ */
+export function pendingInterrupt(
+  conv: ConversationView | undefined,
+  durable = false,
+): Pending | undefined {
+  const p = conv?.pending;
+  if (p?.restarted && !durable) return undefined;
+  return p;
+}
+
+/** Whether an interrupt card's request can no longer be answered. */
+export function interruptExpired(conv: ConversationView, item: InterruptItem, durable: boolean): boolean {
+  if (item.expired) return true;
+  const p = conv.pending;
+  return !!p && p.key === item.key && !!p.restarted && !durable;
 }
 
 /**

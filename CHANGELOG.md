@@ -2,6 +2,31 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.5.54] / [Extension 0.6.11] - 2026-12-26
+
+### Fixed
+- **A thread paused before a restart is still paused** (gh #211). The sidecar knew only
+  the interrupts it had emitted, so after a restart with a durable checkpointer a
+  `decision` was refused as "no interrupt pending" and a `message` was acked and not
+  delivered. The first command for a session now reads its saved thread: a `decision`
+  answers the saved interrupt, and a `message` is refused (`error → turn_end`) like any
+  message to a paused session.
+
+Extension 0.6.11:
+
+### Fixed
+- **The panel keeps following the conversation** (gh #210). It stopped following on its
+  own when more content rendered before its own scroll event arrived, so the approval
+  card could land below the view while the box said "Answer the request above". Only a
+  scroll that moves up stops following now, reaching the end starts it again, and
+  sending a message follows again.
+- **A pending request survives a reload with a durable checkpointer** (gh #211). The card
+  said "No longer pending: the agent restarted" although the saved thread was still
+  paused, and a message sent then was not delivered. With a durable checkpointer the card
+  stays live and Approve/Reject work (needs sidecar 0.5.54); with an in-memory one it
+  expires as before. A message core reports as not delivered (`message_dropped`) now
+  says so in the transcript.
+
 ## [0.5.53] / [Extension 0.6.10] - 2026-12-25
 
 READMEs only; no code changes.

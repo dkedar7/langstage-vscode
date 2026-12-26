@@ -1,12 +1,13 @@
 /** The conversation: messages, reasoning, tool cards, interrupts and errors, in order. */
 import { useEffect, useRef } from 'react';
-import type { ConversationView } from '../state/reducer';
+import { interruptExpired, pendingInterrupt, type ConversationView } from '../state/reducer';
 import { ErrorBlock } from './ErrorBlock';
 import { InterruptCard } from './InterruptCard';
 import { AssistantMessage, UserMessage } from './Message';
 import { ReasoningBlock } from './ReasoningBlock';
 import { ToolCard } from './ToolCard';
 import { Spinner } from './icons';
+import { nextStick } from '../state/follow';
 
 /** Label only the first reply block of a turn (tool cards and reasoning may precede it). */
 function firstReplyOfTurn(conv: ConversationView, index: number): boolean {
@@ -31,6 +32,13 @@ export function Transcript({
   const end = useRef<HTMLDivElement>(null);
   const box = useRef<HTMLDivElement>(null);
   const stick = useRef(true);
+  const lastTop = useRef(0);
+  const sent = conv.items.filter((item) => item.kind === 'user').length;
+
+  // Sending a message means the reader wants to see the reply: follow again.
+  useEffect(() => {
+    stick.current = true;
+  }, [sent]);
 
   // Follow the stream while the reader is at the bottom; stop if they scroll up.
   useEffect(() => {
@@ -46,7 +54,8 @@ export function Transcript({
       ref={box}
       onScroll={() => {
         const el = box.current;
-        if (el) stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 40;
+        if (el) stick.current = nextStick(stick.current, lastTop.current, el);
+        if (el) lastTop.current = el.scrollTop;
       }}
     >
       {conv.items.length === 0 && (
@@ -74,16 +83,19 @@ export function Transcript({
             return <ReasoningBlock key={item.key} text={item.text} streaming={item.streaming} />;
           case 'tool':
             return <ToolCard key={item.key} tool={item} />;
-          case 'interrupt':
+          case 'interrupt': {
+            const live = pendingInterrupt(conv, memoryDurable);
             return (
               <InterruptCard
                 key={item.key}
                 item={item}
-                pending={conv.pending?.key === item.key ? conv.pending : undefined}
+                expired={interruptExpired(conv, item, memoryDurable)}
+                pending={live?.key === item.key ? live : undefined}
                 busy={conv.turn !== 'idle'}
                 onDecide={onDecide}
               />
             );
+          }
           case 'memoryReset':
             // A durable checkpointer (SqliteSaver, PostgresSaver, ...) still has the
             // conversation after the restart, so there is nothing to warn about.
