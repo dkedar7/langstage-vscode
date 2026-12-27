@@ -119,6 +119,20 @@ test('a resumed tool call keeps one card, completed by its result', () => {
   assert.deepEqual([tools[0].status, tools[0].result], ['success', 'RF-2001']);
 });
 
+test('a call approved with edits shows the arguments that ran (gh #213)', () => {
+  const conv = fold(fresh(), [
+    { type: 'tool_start', id: 'x', name: 'list_files', args: { path: '.' } },
+    { type: 'tool_start', id: 'c1', name: 'delete_file', args: { path: 'prod.db' }, node: 'model' },
+    { type: 'tool_start', id: 'c1', name: 'archive_file', args: { path: 'old.log' }, node: 'HumanInTheLoopMiddleware.after_model' },
+    { type: 'tool_end', id: 'c1', name: 'archive_file', result: 'archived old.log', status: 'success', duration_ms: 1 },
+  ]);
+  const tools = conv.items.filter((it) => it.kind === 'tool');
+  assert.deepEqual(
+    tools.map((t) => t.kind === 'tool' && [t.name, t.args, t.status]),
+    [['list_files', { path: '.' }, 'running'], ['archive_file', { path: 'old.log' }, 'success']],
+  );
+});
+
 test('a tool_end with no tool_start still shows a card', () => {
   const conv = fold(fresh(), [{ type: 'tool_end', id: 'z', name: 'snap', result: { ok: true }, status: 'success' }]);
   const [t] = conv.items;

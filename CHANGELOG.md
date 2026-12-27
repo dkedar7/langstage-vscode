@@ -2,6 +2,14 @@
 
 All notable changes to this project will be documented in this file.
 
+## [Extension 0.6.12] - 2026-12-27
+
+### Fixed
+- **A call approved with edits shows the arguments that ran** (gh #213). The tool card kept
+  the original arguments, in its header and under ARGUMENTS, next to the edited call's
+  result and a green check, also after a reload. It now takes the call as the resumed
+  turn announces it: the edited arguments, and the tool's name if that was edited too.
+
 ## [0.5.54] / [Extension 0.6.11] - 2026-12-26
 
 ### Fixed
