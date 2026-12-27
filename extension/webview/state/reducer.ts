@@ -269,13 +269,22 @@ export function reduceFrame(conv: ConversationView, frame: Frame): ConversationV
     case 'tool_start': {
       // After an approval, the resumed turn re-announces the call it paused in, with
       // the same id. Keep the one card so its tool_end completes it; a second card
-      // used to take the result and leave the first one spinning.
+      // used to take the result and leave the first one spinning. Take the call as it is
+      // announced now: approving with edits runs new arguments, and can rename the tool
+      // (gh #213).
       // Only this turn's cards count (gh #202): a later turn may reuse an earlier id
       // (the demo's `demo_lookup_1`, an agent with fixed ids) and still needs its own card.
       const known = asString(frame.id);
       const from = turnStart(conv.items);
-      if (known !== undefined && conv.items.some((it, i) => i >= from && it.kind === 'tool' && it.id === known)) {
-        return conv;
+      const idx = findLastIndex(
+        conv.items,
+        (it, i) => i >= from && it.kind === 'tool' && known !== undefined && it.id === known,
+      );
+      if (idx >= 0) {
+        const items = conv.items.slice();
+        const card = items[idx] as ToolItem;
+        items[idx] = { ...card, name: asString(frame.name) ?? card.name, args: frame.args ?? card.args };
+        return { ...conv, items };
       }
       const id = known ?? `tool-${conv.nextKey}`;
       return push(conv, {

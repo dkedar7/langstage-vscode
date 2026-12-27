@@ -156,6 +156,23 @@ test('approval card: Edit the arguments as JSON', async ({ page }) => {
   await expect(lastReply(page)).toContainText('"type": "edit"');
 });
 
+test('a call approved with edits shows what ran, also after a reload (gh #213)', async ({ page }) => {
+  const r = await openPanel(page, FIXTURE_AGENT);
+  await send(page, 'delete a file');
+  const c = card(page);
+  await c.getByRole('button', { name: 'Edit…' }).click();
+  await c.getByRole('textbox').fill('{"path": "old.log"}');
+  await c.getByRole('button', { name: 'Approve with edits' }).click();
+  await expect(lastReply(page)).toContainText('Done deleting.');
+  const tool = page.locator('.ls-tool', { hasText: 'delete_file' }).filter({ has: page.locator('.ls-tool-head') });
+  await expect(tool).toHaveCount(1);
+  await expect(tool).toContainText('old.log');
+  await expect(tool).not.toContainText('prod.db');
+  await r.reload();
+  await expect(tool).toContainText('old.log');
+  await expect(tool).not.toContainText('prod.db');
+});
+
 test('Stop cancels mid-turn and the conversation carries on', async ({ page }) => {
   const r = await openPanel(page, FIXTURE_AGENT);
   await send(page, 'count slowly');

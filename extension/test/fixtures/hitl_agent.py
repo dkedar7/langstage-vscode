@@ -7,6 +7,9 @@ too quick to stop reliably. This graph fills those two gaps, with no model and n
 - ``"write a file"``: an interrupt shaped like HumanInTheLoopMiddleware's, allowing all
   four verbs (approve / edit / reject / respond) on a ``write_file`` action; the resumed
   reply echoes the decision it received;
+- ``"delete a file"``: a ``delete_file`` tool call paused for approval; an edit announces
+  the call again with the edited arguments, as HumanInTheLoopMiddleware does, and the
+  result names the file that was deleted;
 - ``"count slowly"``: streams numbered tokens half a second apart (30 s in all), so Stop lands
   mid-turn;
 - anything else: echoes the message.
@@ -24,7 +27,9 @@ from langchain_core.callbacks import CallbackManagerForLLMRun
 from langchain_core.language_models import BaseChatModel
 from langchain_core.messages import AIMessage, AIMessageChunk, BaseMessage
 from langchain_core.outputs import ChatGeneration, ChatGenerationChunk, ChatResult
+from langchain_core.tools import tool
 from langgraph.graph import END, START, MessagesState, StateGraph
+from langgraph.prebuilt import ToolNode
 from langgraph.types import interrupt
 
 WRITE_REQUEST: dict[str, Any] = {
@@ -77,6 +82,32 @@ class SlowCounter(BaseChatModel):
 _counter = SlowCounter()
 
 
+def _delete_call(path: str) -> AIMessage:
+    return AIMessage(
+        "", id="delete-1", tool_calls=[{"name": "delete_file", "args": {"path": path}, "id": "del-1"}]
+    )
+
+
+def _delete_gate(state: MessagesState) -> dict:
+    call = state["messages"][-1].tool_calls[0]
+    answer = interrupt(
+        {
+            "action_requests": [{"name": call["name"], "args": call["args"]}],
+            "review_configs": [{"action_name": call["name"], "allowed_decisions": ["approve", "edit"]}],
+        }
+    )["decisions"][0]
+    if answer["type"] == "edit":
+        # Same message id: the edited call replaces the original one.
+        return {"messages": [_delete_call(answer["edited_action"]["args"]["path"])]}
+    return {}
+
+
+@tool
+def delete_file(path: str) -> str:
+    """Delete a file (pretend)."""
+    return f"deleted {path}"
+
+
 def _agent(state: MessagesState) -> dict:
     text = _last_human(state["messages"]).lower()
     if "write a file" in text:
@@ -90,6 +121,18 @@ def _agent(state: MessagesState) -> dict:
 
 _builder = StateGraph(MessagesState)
 _builder.add_node("agent", _agent)
-_builder.add_edge(START, "agent")
+_builder.add_node("propose_delete", lambda state: {"messages": [_delete_call("prod.db")]})
+_builder.add_node("delete_gate", _delete_gate)
+_builder.add_node("delete_run", ToolNode([delete_file]))
+_builder.add_node("delete_done", lambda state: {"messages": [AIMessage("Done deleting.")]})
+_builder.add_conditional_edges(
+    START,
+    lambda state: "propose_delete" if "delete a file" in _last_human(state["messages"]).lower() else "agent",
+    ["propose_delete", "agent"],
+)
+_builder.add_edge("propose_delete", "delete_gate")
+_builder.add_edge("delete_gate", "delete_run")
+_builder.add_edge("delete_run", "delete_done")
+_builder.add_edge("delete_done", END)
 _builder.add_edge("agent", END)
 graph = _builder.compile()
