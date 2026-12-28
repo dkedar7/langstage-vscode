@@ -18,6 +18,25 @@ export interface Frame {
 }
 
 /**
+ * An answer to what the agent waits on: one decision per action, or, when several
+ * approvals are pending together (parallel branches), such a list for each
+ * `interrupt_id`.
+ */
+export type Decisions = Array<Record<string, unknown>> | Record<string, Array<Record<string, unknown>>>;
+
+/** Whether `x` is an answer: every decision is an object with a string `type`. */
+export function isDecisions(x: unknown): x is Decisions {
+  const list = (d: unknown) =>
+    Array.isArray(d) &&
+    d.length > 0 &&
+    d.every((e) => e && typeof e === 'object' && !Array.isArray(e) && str((e as { type?: unknown }).type));
+  if (Array.isArray(x)) return list(x);
+  if (!x || typeof x !== 'object') return false;
+  const lists = Object.values(x);
+  return lists.length > 0 && lists.every(list);
+}
+
+/**
  * One entry of a conversation's transcript log: what the user sent, the decision they
  * gave an interrupt, or a frame.
  *
@@ -29,7 +48,7 @@ export interface Frame {
  */
 export type LogEntry =
   | { kind: 'user'; text: string; at?: number }
-  | { kind: 'decision'; decisions: Array<Record<string, unknown>>; at?: number }
+  | { kind: 'decision'; decisions: Decisions; at?: number }
   | { kind: 'frame'; frame: Frame };
 
 /** The host-written frame that marks a replaced sidecar (see `LogEntry`). */
@@ -77,7 +96,7 @@ export interface ConversationInfo {
 export type WebviewToHost =
   | { v: 1; type: 'ui/ready' }
   | { v: 1; type: 'send'; conversationId: string; text: string }
-  | { v: 1; type: 'decide'; conversationId: string; decisions: Array<Record<string, unknown>> }
+  | { v: 1; type: 'decide'; conversationId: string; decisions: Decisions }
   | { v: 1; type: 'cancel'; conversationId: string }
   | { v: 1; type: 'conversation/new' }
   | { v: 1; type: 'conversation/switch'; conversationId: string }
@@ -113,7 +132,7 @@ export type HostToWebview =
       /** The conversation's new title, when this first message named it. */
       title?: string;
     }
-  | { v: 1; type: 'decision'; conversationId: string; decisions: Array<Record<string, unknown>>; at: number }
+  | { v: 1; type: 'decision'; conversationId: string; decisions: Decisions; at: number }
   | { v: 1; type: 'frame'; conversationId: string; frame: Frame }
   | { v: 1; type: 'turn/queued'; conversationId: string }
   | { v: 1; type: 'turn/started'; conversationId: string }
@@ -142,18 +161,8 @@ export function parseWebviewMessage(raw: unknown): WebviewToHost | undefined {
         ? { v: 1, type: 'send', conversationId: m.conversationId, text: m.text }
         : undefined;
     case 'decide':
-      return str(m.conversationId) &&
-        Array.isArray(m.decisions) &&
-        m.decisions.length > 0 &&
-        m.decisions.every(
-          (d) => d && typeof d === 'object' && !Array.isArray(d) && str((d as { type?: unknown }).type),
-        )
-        ? {
-            v: 1,
-            type: 'decide',
-            conversationId: m.conversationId,
-            decisions: m.decisions as Array<Record<string, unknown>>,
-          }
+      return str(m.conversationId) && isDecisions(m.decisions)
+        ? { v: 1, type: 'decide', conversationId: m.conversationId, decisions: m.decisions }
         : undefined;
     case 'cancel':
     case 'conversation/switch':

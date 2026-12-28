@@ -336,6 +336,8 @@ resumed with: {'decisions': [{'type': 'approve'}]}
   in the order the notice names them: `:decision [{"type": "approve"}, {"type": "reject"}]`. A
   verb that one of the tools doesn't allow, or a list of the wrong length, is refused before
   anything is sent.
+- **Several approvals at once** (parallel branches, each with its own interrupt): the session
+  asks for each answer in turn ("approval 2 of 2") and sends them together after the last.
 - While an interrupt is pending, a line that **isn't** a valid decision is **refused on stderr and
   re-prompted** with the interrupt left pending — it is never silently sent as a new message (which
   would just re-interrupt and look accepted) and never swallowed. `:quit` is always the way out.
@@ -508,6 +510,8 @@ conversation's session, and the resumed turn streams into the chat like any othe
   `ignore` or `response` is answered with that spelling. A custom verb has no button; it
   is listed and can be answered from `--repl`.
 - An interrupt that asks about several actions at once gets the same decision for each.
+  So do several approvals pending together (parallel branches), with the verbs they all
+  allow and never `edit`. The panel answers each approval on its own.
 - While the agent is paused, a plain message is not sent (it could not reach the agent).
   The chat shows the buttons again instead.
 - With an in-memory checkpointer the pending interrupt lives in the sidecar process. If
@@ -536,6 +540,8 @@ python -m langstage_vscode --demo=tools
 ```jsonc
 {"type": "message",  "session_id": "s1", "content": "hello"}
 {"type": "decision", "session_id": "s1", "decisions": [{"type": "approve"}]}
+{"type": "decision", "session_id": "s1",    // several approvals pending: each by its id
+ "decisions": {"<interrupt_id>": [{"type": "approve"}], "<interrupt_id>": [{"type": "reject"}]}}
 {"type": "cancel",   "session_id": "s1"}   // abort the in-flight turn, keep the session
 {"type": "shutdown"}                        // end the loop; the process exits 0
 ```
@@ -566,6 +572,11 @@ An accepted decision reaches the graph as sent: core rewrites an alias to the ca
 verb for a `HumanInTheLoopMiddleware` interrupt, which needs it, and hands any other
 interrupt the verb unchanged.
 
+**Several approvals at once** (sidecar 0.5.55+). When parallel branches each wait for an
+approval, the turn sends one `interrupt` frame per approval. Answer all of them in one
+`decision`, keyed by each frame's `interrupt_id`. A plain list, or an answer that leaves
+one out, is refused with nothing sent.
+
 A **`cancel`** stops the turn currently streaming for that `session_id` **cooperatively** —
 it emits a distinct `cancelled` frame (neither `complete` nor `error`) then `turn_end`, and
 **leaves the process, the session, and its in-process checkpointer alive**, so the next
@@ -583,7 +594,7 @@ vocabulary every LangStage stage streams), plus a few protocol frames:
 
 ```jsonc
 {"type": "ready", "version": "0.5.35", "protocol": 1,
- "capabilities": ["message", "decision", "cancel", "shutdown", "checkpointer"],
+ "capabilities": ["message", "decision", "cancel", "shutdown", "checkpointer", "decision_map"],
  "checkpointer": {"kind": "InMemorySaver", "durable": false}}
                                            // emitted once at startup: the handshake
                                            // (see below); "checkpointer" is the served
@@ -600,8 +611,15 @@ vocabulary every LangStage stage streams), plus a few protocol frames:
 {"type": "extraction", "tool_name": "write_todos", "extracted_type": "todos", "data": [...]}
                                            // structured data from a tool result; the
                                            // extension renders "todos" as a Tasks checklist
+{"type": "progress", "name": "custom", "data": {...}, "text": "checked 3/30", "node": "..."}
+                                           // what the agent says it is doing, from
+                                           // LangGraph's get_stream_writer() or
+                                           // dispatch_custom_event; "text" is one line
+                                           // to show (sidecar 0.5.55+)
 {"type": "interrupt", "action_requests": [...], "review_configs": [...],
- "allowed_decisions": ["approve", "reject", ...]}  // human-in-the-loop
+ "allowed_decisions": ["approve", "reject", ...], "interrupt_id": "..."}
+                                           // human-in-the-loop; one frame per approval
+                                           // when parallel branches each wait for one
 {"type": "complete", "outcome": "complete"} // turn finished ("interrupted" if it paused
                                            // on an interrupt) — see the note below
 {"type": "cancelled", "session_id": "s1"}  // turn stopped by a `cancel` (not complete/error)
@@ -636,6 +654,7 @@ The capabilities are:
 | `cancel` | The `cancel` command stops the in-flight turn cooperatively, keeping the session. |
 | `shutdown` | The `shutdown` command ends the loop; the process exits `0`. |
 | `checkpointer` | `ready` reports the served agent's `checkpointer` (absent when the agent can't be built). |
+| `decision_map` | `decision` also takes decisions keyed by `interrupt_id`, to answer several pending approvals. |
 
 `--selfcheck --json` carries the same `version`, `protocol` and `capabilities`. A sidecar
 older than 0.5.35 sends none of them. The extension (0.6.2+) refuses to start a sidecar

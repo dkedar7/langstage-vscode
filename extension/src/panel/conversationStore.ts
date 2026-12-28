@@ -16,7 +16,7 @@
  */
 import * as fs from 'fs';
 import * as path from 'path';
-import type { LogEntry } from '../shared/panelProtocol';
+import { isDecisions, type LogEntry } from '../shared/panelProtocol';
 
 export interface StoredConversation {
   id: string;
@@ -190,7 +190,7 @@ function isLogEntry(x: unknown): x is LogEntry {
   if (!x || typeof x !== 'object') return false;
   const e = x as Record<string, unknown>;
   if (e.kind === 'user') return typeof e.text === 'string';
-  if (e.kind === 'decision') return Array.isArray(e.decisions);
+  if (e.kind === 'decision') return isDecisions(e.decisions);
   if (e.kind === 'frame') {
     const f = e.frame as Record<string, unknown> | undefined;
     return !!f && typeof f === 'object' && typeof f.type === 'string';

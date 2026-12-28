@@ -2,7 +2,15 @@
 import { test } from 'node:test';
 import * as assert from 'node:assert/strict';
 import type { Frame, HostToWebview, LogEntry } from '../../src/shared/panelProtocol';
-import { PanelState, initialState, interruptExpired, pendingInterrupt, reduce } from '../state/reducer';
+import {
+  InterruptItem,
+  PanelState,
+  initialState,
+  interruptExpired,
+  pendingCards,
+  pendingInterrupt,
+  reduce,
+} from '../state/reducer';
 
 const C = 'c1';
 
@@ -195,4 +203,71 @@ test('restore orders conversations newest first and carries persistence and turn
   assert.deepEqual(s.order, ['b', 'c', 'a']);
   assert.equal(s.persistent, true);
   assert.equal(s.conversations.c.turn, 'queued');
+});
+
+// ── several approvals pending together (parallel branches) ──────────────────────
+
+const asks = (name: string, id: string): Frame => ({
+  type: 'interrupt',
+  interrupt_id: id,
+  action_requests: [{ name, args: {} }],
+  allowed_decisions: ['approve', 'reject'],
+});
+
+function pausedTwice(): PanelState {
+  let s = restored();
+  for (const f of [{ type: 'ack', ref: 'message' }, asks('send_email', 'i1'), asks('delete_file', 'i2'), { type: 'turn_end' }]) {
+    s = reduce(s, frameMsg(f));
+  }
+  return s;
+}
+
+const cardsOf = (s: PanelState) =>
+  s.conversations[C].items.filter((i): i is InterruptItem => i.kind === 'interrupt');
+
+test('two approvals of one turn are both pending', () => {
+  const s = pausedTwice();
+  const p = pendingInterrupt(s.conversations[C]);
+  assert.ok(p);
+  assert.deepEqual(pendingCards(p).map((c) => c.frame.interrupt_id), ['i1', 'i2']);
+  assert.deepEqual(pendingCards(p).map((c) => c.key), cardsOf(s).map((c) => c.key));
+});
+
+test('an accepted answer goes to the card it is for', () => {
+  let s = pausedTwice();
+  const decisions = { i1: [{ type: 'approve' }], i2: [{ type: 'reject', message: 'no' }] };
+  s = reduce(s, { v: 1, type: 'decision', conversationId: C, decisions, at: 2 });
+  s = reduce(s, frameMsg({ type: 'ack', ref: 'decision' }));
+  assert.equal(s.conversations[C].pending, undefined);
+  assert.deepEqual(cardsOf(s).map((c) => c.answer), [decisions.i1, decisions.i2]);
+});
+
+test('a restart expires both, or neither with a durable checkpointer', () => {
+  const s = reduce(pausedTwice(), frameMsg({ type: 'memory_reset', source: 'panel' }));
+  const conv = s.conversations[C];
+  assert.deepEqual(cardsOf(s).map((c) => interruptExpired(conv, c, false)), [true, true]);
+  assert.deepEqual(cardsOf(s).map((c) => interruptExpired(conv, c, true)), [false, false]);
+});
+
+test('the same request asked again, or one with no id, replaces the pending one', () => {
+  let s = reduce(paused(), frameMsg(ASK));
+  assert.equal(s.conversations[C].pending?.more, undefined);
+  s = reduce(pausedTwice(), frameMsg(asks('send_email', 'i1')));
+  assert.equal(pendingCards(s.conversations[C].pending!).length, 1);
+});
+
+test('a sidecar too old to take several answers says to update it', () => {
+  let s = pausedTwice();
+  s = reduce(s, { v: 1, type: 'decision', conversationId: C, decisions: { i1: [{ type: 'approve' }], i2: [{ type: 'approve' }] }, at: 2 });
+  s = reduce(s, frameMsg({ type: 'error', error: "decision requires a non-empty 'decisions' list" }));
+  assert.match(s.conversations[C].pending?.error ?? '', /pip install -U langstage-vscode/);
+});
+
+test('a progress update shows until something newer happens, and is never replayed', () => {
+  let s = reduce(restored(), frameMsg({ type: 'progress', name: 'custom', data: {}, text: 'checked 3/30' }));
+  assert.equal(s.conversations[C].progress, 'checked 3/30');
+  s = reduce(s, frameMsg({ type: 'tool_start', id: 't', name: 'x', args: {} }));
+  assert.equal(s.conversations[C].progress, 'checked 3/30');
+  s = reduce(s, frameMsg({ type: 'content', content: 'done' }));
+  assert.equal(s.conversations[C].progress, undefined);
 });

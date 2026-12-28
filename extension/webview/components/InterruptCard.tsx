@@ -30,7 +30,10 @@ export function InterruptCard({
   pending,
   expired = false,
   busy,
+  position,
+  draft,
   onDecide,
+  onChange,
 }: {
   item: InterruptItem;
   /** It can no longer be answered (the agent restarted and lost it). */
@@ -39,6 +42,12 @@ export function InterruptCard({
   pending: Pending | undefined;
   /** A turn is queued or running in this conversation. */
   busy: boolean;
+  /** "1 of 2" when several requests wait together, else undefined. */
+  position?: string;
+  /** The answer chosen for this card, held until the others have one too. */
+  draft?: Array<Record<string, unknown>>;
+  /** Take the chosen answer back. */
+  onChange?: () => void;
   onDecide: (decisions: Array<Record<string, unknown>>) => void;
 }) {
   const [form, setForm] = useState<Form | undefined>();
@@ -46,8 +55,9 @@ export function InterruptCard({
   const frame = item.frame;
   const actions = summarizeActions(frame);
   const verbs = cardVerbs(frame);
-  const live = !!pending;
-  const sending = live && (!!pending.sent || busy);
+  const waiting = !!pending;
+  const live = waiting && !draft;
+  const sending = waiting && (!!pending.sent || busy);
   const canEdit = live && verbs.some((v) => v.canon === 'edit');
 
   const submit = (r: BuildResult) => {
@@ -65,12 +75,13 @@ export function InterruptCard({
 
   return (
     <div
-      className={`ls-interrupt${live ? ' ls-interrupt-live' : ''}`}
+      className={`ls-interrupt${waiting ? ' ls-interrupt-live' : ''}`}
       role="group"
-      aria-label="Approval request"
+      aria-label={position ? `Approval request ${position}` : 'Approval request'}
     >
       <div className="ls-interrupt-title">
-        {live ? 'The agent is waiting for your decision' : 'The agent asked for a decision'}
+        {waiting ? 'The agent is waiting for your decision' : 'The agent asked for a decision'}
+        {position && <span className="ls-muted"> ({position})</span>}
       </div>
       {actions.map((a, i) => (
         <div key={i} className="ls-interrupt-action">
@@ -177,7 +188,16 @@ export function InterruptCard({
         </div>
       )}
 
-      {live && sending && (
+      {waiting && draft && !sending && (
+        <div className="ls-interrupt-answer">
+          <StatusMark status="success" /> {describeAnswer(draft)}. It is sent once every request
+          has an answer.
+          <button type="button" className="ls-link" onClick={onChange}>
+            Change
+          </button>
+        </div>
+      )}
+      {waiting && sending && (
         <div className="ls-notice">
           <Spinner /> Sending your decision…
         </div>

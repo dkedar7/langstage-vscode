@@ -9,6 +9,9 @@ TS extension's dispatcher renders them the same way.
 Commands (client -> sidecar), one JSON object per line:
     {"type": "message",  "session_id": "s1", "content": "..."}
     {"type": "decision", "session_id": "s1", "decisions": [{"type": "approve"}]}
+    # several approvals pending (parallel branches): answer each by its interrupt_id
+    {"type": "decision", "session_id": "s1",
+     "decisions": {"<interrupt_id>": [{"type": "approve"}], "<interrupt_id>": [...]}}
     {"type": "cancel",   "session_id": "s1"}   # abort the in-flight turn, keep the session
     {"type": "shutdown"}
 
@@ -22,7 +25,7 @@ Events (sidecar -> client), one JSON object per line:
                                                # when the agent could not be built
     {"type": "ack", "ref": "message|decision"} # command accepted
     <event_to_dict(...)>                       # content/tool_start/tool_end/
-                                               # reasoning/extraction/interrupt
+                                               # reasoning/extraction/interrupt/progress
     {"type": "complete"} | {"type": "error", "error": "..."}
     {"type": "turn_end", "session_id": "s1"}   # one turn finished
 """
@@ -70,13 +73,15 @@ PROTOCOL_VERSION = 1
 #   "message"      - the `message` command: run one turn of the agent.
 #   "decision"     - the `decision` command: answer a pending interrupt with one of the
 #                    verbs it allows (gh #117).
+#   "decision_map" - `decision` also takes `{interrupt_id: [...]}`, which answers several
+#                    approvals that are pending together (parallel branches).
 #   "cancel"       - the `cancel` command: stop the session's in-flight turn
 #                    cooperatively (`cancelled -> turn_end`), keeping the session and its
 #                    memory (gh #67, #106).
 #   "shutdown"     - the `shutdown` command: end the loop; the process exits 0 (gh #151).
 #   "checkpointer" - `ready` reports the served agent's checkpointer (gh #152). It is
 #                    absent from a `ready` whose agent could not be built.
-CAPABILITIES = ("message", "decision", "cancel", "shutdown", "checkpointer")
+CAPABILITIES = ("message", "decision", "cancel", "shutdown", "checkpointer", "decision_map")
 
 
 def _load_traceback() -> str | None:
@@ -390,19 +395,17 @@ def run(
     intake = _CommandIntake(stdin, enabled=enable_cancel)
 
     # Per-session pending-interrupt state, tracked off the frames this loop emits —
-    # the raw-protocol analogue of ``_ReplSink.pending_interrupt`` (gh #63). A turn
+    # the raw-protocol analogue of ``_ReplSink.pending_interrupts`` (gh #63). A turn
     # that ends on an ``interrupt`` leaves its session PENDING; the next turn on that
     # session (a resume that completes, or a fresh message) clears it. A ``decision``
     # for a session with nothing pending has no interrupt to resume, so it must error
     # rather than ack + drive a spurious turn (gh #65 — the non-empty sibling of the
     # empty-list case gh #33 already closed). Keyed per session_id/thread because the
     # sidecar can hold several sessions at once.
-    # gh #117: the value is the pending interrupt's own ``allowed_decisions``, so a
-    # ``decision`` is validated against it before it is ACKed, as ``--repl`` does.
-    pending_interrupts: dict[str, list[str]] = {}
-    # core #227: the pending interrupt frame itself, so a decision's shape (an ``edit``
-    # needs ``edited_action``, a ``respond`` a ``message``) is checked before the ACK too.
-    pending_frames: dict[str, dict] = {}
+    # The value is the turn's ``interrupt`` frames, in order: several when parallel
+    # branches each wait for an approval. A ``decision`` is checked against them before
+    # it is ACKed: its verb (gh #117) and its shape (core #227).
+    pending_interrupts: dict[str, list[dict[str, Any]]] = {}
     # gh #211: sessions whose saved thread was already checked for a pending interrupt.
     checked_sessions: set[str] = set()
 
@@ -455,10 +458,9 @@ def run(
         if (ctype in ("message", "decision") and session_id not in checked_sessions
                 and session_id not in pending_interrupts):
             checked_sessions.add(session_id)
-            saved = _saved_interrupt(agui_agent, session_id)
-            if saved is not None:
-                pending_interrupts[session_id] = _interrupt_allowed(saved)
-                pending_frames[session_id] = saved
+            saved = _saved_interrupts(agui_agent, session_id)
+            if saved:
+                pending_interrupts[session_id] = saved
 
         agui_message: str | None = None
         agui_resume: Any = None
@@ -504,7 +506,7 @@ def run(
             # the `message` path's empty-content rejection above. (gh #33)
             # gh #118: like the message rejection, the refusal still ends the
             # turn the resuming client opened — pair the error with `turn_end`.
-            if not isinstance(decisions, list) or not decisions:
+            if not isinstance(decisions, (list, dict)) or not decisions:
                 emit({"type": "error", "error": "decision requires a non-empty 'decisions' list"})
                 emit({"type": "turn_end", "session_id": session_id})
                 continue
@@ -524,32 +526,14 @@ def run(
             # refused like the guards above: error -> turn_end, no ack, and the
             # interrupt stays pending so a valid decision can still answer it. Accepted
             # decisions are forwarded unchanged (see ``_decision_allowed``).
-            allowed = pending_interrupts[session_id]
-            refusal: str | None = None
-            for d in decisions:
-                verb = d.get("type") if isinstance(d, dict) else None
-                if not isinstance(verb, str) or not verb.strip():
-                    refusal = "each decision must be an object with a string 'type'"
-                    break
-                if _decision_allowed(verb, allowed) is None:
-                    refusal = (
-                        f"decision {verb!r} is not allowed by the pending interrupt for "
-                        f"session {session_id!r}; allowed: "
-                        + (" | ".join(allowed) if allowed else "(none advertised)")
-                    )
-                    break
-            if refusal is None:
-                problems = decision_problems(
-                    {"decisions": decisions}, pending_frames.get(session_id)
-                )
-                if problems:
-                    refusal = "; ".join(problems)
+            agui_resume, refusal = _resume_payload(
+                decisions, pending_interrupts[session_id], session_id
+            )
             if refusal is not None:
                 emit({"type": "error", "error": refusal})
                 emit({"type": "turn_end", "session_id": session_id})
                 continue
             emit({"type": "ack", "ref": "decision"})
-            agui_resume = {"decisions": decisions}
         elif ctype == "cancel":
             # A cancel that reaches the dispatch loop has no turn in flight for this
             # session — a cancel arriving DURING a turn is consumed by that turn's
@@ -570,13 +554,13 @@ def run(
             _thread_head(agui_agent, session_id)
             if enable_cancel and agui_message is not None else _NO_ROLLBACK
         )
-        # Keep this turn's interrupt frame, so its allowed_decisions can validate the
-        # decision that answers it (gh #117).
-        turn_interrupt: list[dict[str, Any]] = []
+        # Keep this turn's interrupt frames, so their allowed_decisions can validate the
+        # decision that answers them (gh #117).
+        turn_interrupts: list[dict[str, Any]] = []
 
         def turn_emit(frame: dict[str, Any]) -> None:
             if frame.get("type") == "interrupt":
-                turn_interrupt[:] = [frame]
+                _add_interrupt(turn_interrupts, frame)
             emit(frame)
 
         # gh #187: stdout is the frame wire (or the --message reply). What a node, a tool
@@ -597,14 +581,10 @@ def run(
             _rollback_thread(agui_agent, session_id, pre_turn)
             emit({"type": "cancelled", "session_id": session_id})
             pending_interrupts.pop(session_id, None)
-            pending_frames.pop(session_id, None)
         elif saw_interrupt:
-            frame = turn_interrupt[0] if turn_interrupt else {}
-            pending_interrupts[session_id] = _interrupt_allowed(frame)
-            pending_frames[session_id] = frame
+            pending_interrupts[session_id] = turn_interrupts or [{}]
         else:
             pending_interrupts.pop(session_id, None)
-            pending_frames.pop(session_id, None)
         emit({"type": "turn_end", "session_id": session_id})
 
     # The loop served the agent and ended on `shutdown` or EOF. An `error` frame along
@@ -687,10 +667,82 @@ def _thread_head(agent: Any, session_id: str) -> Any:
     return cfg if cfg.get("configurable", {}).get("checkpoint_id") else None
 
 
-def _saved_interrupt(agent: Any, session_id: str) -> dict[str, Any] | None:
-    """The interrupt the session's saved thread is paused on, as an ``interrupt`` frame.
+def _add_interrupt(frames: list[dict[str, Any]], frame: dict[str, Any]) -> None:
+    """Add an ``interrupt`` frame to the ones pending together, in place.
 
-    ``None`` when the thread isn't paused, has no checkpoint, or can't be read here
+    Parallel branches can each pause for an approval, and each frame then has its own
+    ``interrupt_id``. A frame asked again (the same id), or one with no id to tell it
+    apart (an older core), replaces what it repeats."""
+    iid = frame.get("interrupt_id")
+    if iid is None or any(f.get("interrupt_id") is None for f in frames):
+        frames[:] = [frame]
+        return
+    for i, known in enumerate(frames):
+        if known["interrupt_id"] == iid:
+            frames[i] = frame
+            return
+    frames.append(frame)
+
+
+def _resume_payload(
+    decisions: list[Any] | dict[str, Any], frames: list[dict[str, Any]], session_id: str
+) -> tuple[Any, str | None]:
+    """What resumes the graph with ``decisions``, or why they can't answer ``frames``.
+
+    Returns ``(resume, None)`` or ``(None, reason)``. ``decisions`` is one list for a
+    single pending interrupt, or ``{interrupt_id: list}`` with an answer for each one
+    when several are pending: one list can't say which approval it is for."""
+    if isinstance(decisions, list):
+        if len(frames) > 1:
+            ids = ", ".join(repr(f.get("interrupt_id")) for f in frames)
+            return None, (
+                f"session {session_id!r} has {len(frames)} approvals pending; answer each "
+                f"one by its interrupt_id: {{interrupt_id: [decisions]}} for {ids}"
+            )
+        refusal = _decisions_refusal(decisions, frames[0], session_id)
+        return (None, refusal) if refusal else ({"decisions": decisions}, None)
+
+    by_id = {f.get("interrupt_id"): f for f in frames}
+    unknown = [k for k in decisions if k not in by_id]
+    if unknown:
+        return None, f"no approval {unknown[0]!r} is pending for session {session_id!r}"
+    missing = [i for i in by_id if i not in decisions]
+    if missing:
+        return None, f"approval {missing[0]!r} still needs an answer; answer all of them together"
+    for iid, answer in decisions.items():
+        if not isinstance(answer, list) or not answer:
+            return None, f"approval {iid!r} requires a non-empty list of decisions"
+        refusal = _decisions_refusal(answer, by_id[iid], session_id)
+        if refusal:
+            return None, refusal
+    if len(frames) == 1:
+        return {"decisions": next(iter(decisions.values()))}, None
+    return {iid: {"decisions": answer} for iid, answer in decisions.items()}, None
+
+
+def _decisions_refusal(
+    decisions: list[Any], frame: dict[str, Any], session_id: str
+) -> str | None:
+    """Why ``decisions`` can't answer the interrupt ``frame``, or None: every verb must
+    be one it allows (gh #117), and core's own resume rules must accept the list."""
+    allowed = _interrupt_allowed(frame)
+    for d in decisions:
+        verb = d.get("type") if isinstance(d, dict) else None
+        if not isinstance(verb, str) or not verb.strip():
+            return "each decision must be an object with a string 'type'"
+        if _decision_allowed(verb, allowed) is None:
+            return (
+                f"decision {verb!r} is not allowed by the pending interrupt for "
+                f"session {session_id!r}; allowed: "
+                + (" | ".join(allowed) if allowed else "(none advertised)")
+            )
+    return "; ".join(decision_problems({"decisions": decisions}, frame)) or None
+
+
+def _saved_interrupts(agent: Any, session_id: str) -> list[dict[str, Any]]:
+    """The interrupts the session's saved thread is paused on, as ``interrupt`` frames.
+
+    Empty when the thread isn't paused, has no checkpoint, or can't be read here
     (no graph, or an async-only checkpointer with no sync ``get_state``). A sidecar
     tracks pending interrupts from the frames it emitted, so after a restart (a window
     reload) with a durable checkpointer it didn't know the thread was still paused: a
@@ -699,24 +751,30 @@ def _saved_interrupt(agent: Any, session_id: str) -> dict[str, Any] | None:
     """
     graph = getattr(agent, "graph", None)
     if graph is None or getattr(graph, "checkpointer", None) is None:
-        return None
+        return []
     try:
         snap = graph.get_state({"configurable": {"thread_id": session_id}})
     except Exception:  # noqa: BLE001 - e.g. an async-only saver: fall back to frames
-        return None
+        return []
     interrupts = [i for task in (getattr(snap, "tasks", None) or ())
                   for i in (getattr(task, "interrupts", None) or ())]
     if not interrupts:
-        return None
+        return []
     from langstage_core.agui import _normalize_interrupt
 
-    try:
-        action_requests, review_configs, allowed = _normalize_interrupt(
-            getattr(interrupts[0], "value", None))
-    except Exception:  # noqa: BLE001 - an unreadable value: fall back to frames
-        return None
-    return {"type": "interrupt", "action_requests": action_requests,
-            "review_configs": review_configs, "allowed_decisions": allowed}
+    frames: list[dict[str, Any]] = []
+    for pending in interrupts:
+        try:
+            action_requests, review_configs, allowed = _normalize_interrupt(
+                getattr(pending, "value", None))
+        except Exception:  # noqa: BLE001 - an unreadable value: fall back to frames
+            return []
+        _add_interrupt(frames, {
+            "type": "interrupt", "action_requests": action_requests,
+            "review_configs": review_configs, "allowed_decisions": allowed,
+            "interrupt_id": getattr(pending, "id", None),
+        })
+    return frames
 
 
 def _rollback_thread(agent: Any, session_id: str, head: Any) -> None:
@@ -1727,11 +1785,11 @@ class _ReplSink(_OneShotSink):
     An interrupt turn in a REPL session is surfaced (the stderr notice) but does NOT
     end the interactive session — like a per-turn ``error``, it is visible but
     non-fatal. It also leaves the session in a PENDING state (gh #63): the frame is
-    kept in ``pending_interrupt`` so the REPL loop knows the next line must answer it
+    kept in ``pending_interrupts`` so the REPL loop knows the next line must answer it
     (via ``decision``) rather than start a fresh ``message`` turn, and so
     ``_run_repl`` can tell an answered interrupt from one abandoned at exit.
 
-    ``pending_interrupt`` tracks the LIVE session's state off the frames themselves:
+    ``pending_interrupts`` tracks the LIVE session's state off the frames themselves:
     every ``ack`` (a new command was accepted) clears it and an ``interrupt`` sets it,
     so a resumed turn that interrupts AGAIN correctly stays pending, and a resumed turn
     that completes clears. ``run()`` writes frames synchronously into this sink and only
@@ -1747,8 +1805,8 @@ class _ReplSink(_OneShotSink):
     def __init__(self, out: TextIO, err: TextIO, *, as_json: bool) -> None:
         super().__init__(out, err, as_json=as_json)
         self.turns = 0  # number of turn_end boundaries seen (a driven turn ran)
-        # The interrupt frame this session is currently paused on, or None. See above.
-        self.pending_interrupt: dict[str, Any] | None = None
+        # The interrupt frames this session is currently paused on. See above.
+        self.pending_interrupts: list[dict[str, Any]] = []
 
     def _on_frame(self, line: str) -> None:
         try:
@@ -1759,9 +1817,9 @@ class _ReplSink(_OneShotSink):
         if ftype == "ack":
             # A command was accepted: whatever this session was paused on is being
             # acted on now (a `decision` answers it; a `message` starts a fresh turn).
-            self.pending_interrupt = None
+            self.pending_interrupts = []
         elif ftype == "interrupt":
-            self.pending_interrupt = frame
+            _add_interrupt(self.pending_interrupts, frame)
         if ftype == "turn_end":
             self.turns += 1
             if not self._as_json:
@@ -1770,6 +1828,13 @@ class _ReplSink(_OneShotSink):
                 self.close_reply()
                 self.printed_reply = False
                 self._message_id = None  # a new turn starts a fresh message sequence
+                if len(self.pending_interrupts) > 1:
+                    safe_write(
+                        f"{len(self.pending_interrupts)} approvals are waiting: answer them "
+                        "one at a time, in the order above (sent together after the last)\n",
+                        self._err,
+                    )
+                    self._err.flush()
                 return
         # Everything else — content, error, ready/ack/complete, and turn_end in
         # --json mode — is handled exactly as the one-shot sink handles it.
@@ -1823,7 +1888,7 @@ def _run_repl(
     (raw ``event_to_dict`` frames instead of assembled text), same as ``--message``.
 
     **Answering a HITL interrupt inline (gh #63).** When a turn ends on an
-    ``interrupt``, the session is PENDING (``_ReplSink.pending_interrupt``) and the loop
+    ``interrupt``, the session is PENDING (``_ReplSink.pending_interrupts``) and the loop
     switches to DECISION MODE for the next line: it becomes a
     ``{"type": "decision", "session_id": ..., "decisions": [...]}`` command on the SAME
     session (so it lands on that thread's pending interrupt) instead of a fresh
@@ -1892,11 +1957,16 @@ def _run_repl(
 
         Laziness is also what makes decision mode correct: ``run()`` pulls the next
         line only after the previous turn's frames have gone through the sink, so
-        ``sink.pending_interrupt`` here already reflects the finished turn."""
+        ``sink.pending_interrupts`` here already reflects the finished turn."""
+        # Answers given so far when several approvals are pending together, by id.
+        answers: dict[str, list[dict[str, Any]]] = {}
         while True:
             # Read the live session's state fresh each iteration: an interrupt from the
             # turn that just finished puts this line in decision mode (gh #63).
-            pending = sink.pending_interrupt
+            waiting = sink.pending_interrupts
+            if len(waiting) < 2:
+                answers.clear()
+            pending = next((f for f in waiting if f.get("interrupt_id") not in answers), None)
             if show_prompt:
                 # A distinct prompt makes the mode switch visible at a TTY, on top of
                 # the notice the interrupt already printed.
@@ -1939,13 +2009,30 @@ def _run_repl(
                 if decisions is None:
                     refuse(text, reason or "unparseable", pending)
                     continue
+                payload: Any = decisions
+                if len(waiting) > 1:
+                    # Parallel approvals: LangGraph resumes them together, so hold each
+                    # answer until the last one is in.
+                    answers[pending["interrupt_id"]] = decisions
+                    left = [f for f in waiting if f["interrupt_id"] not in answers]
+                    if left:
+                        if not as_json:
+                            safe_write(
+                                f"approval {len(answers) + 1} of {len(waiting)}\n"
+                                + _format_interrupt_notice(left[0], repl=True),
+                                stderr,
+                            )
+                            stderr.flush()
+                        continue
+                    payload = dict(answers)
+                    answers.clear()  # refused answers start over
                 # Same session_id (hence thread_id) as the turn that interrupted, so
                 # the decision resumes THAT pending interrupt (gh #63).
                 yield json.dumps(
                     {
                         "type": "decision",
                         "session_id": session_id,
-                        "decisions": decisions,
+                        "decisions": payload,
                     }
                 )
                 continue
@@ -1967,7 +2054,7 @@ def _run_repl(
     # now that answering is a first-class REPL action, walking away from one is a real,
     # scriptable outcome (`printf 'do it\napprove\n' | ... --repl; echo $?` -> 0 proves
     # the round-trip completed; 2 proves it did not).
-    if sink.pending_interrupt is not None:
+    if sink.pending_interrupts:
         return 2
     # Clean termination — including an interrupt that WAS answered and resumed, and a
     # session that merely had a bad turn.

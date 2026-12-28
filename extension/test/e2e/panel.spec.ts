@@ -156,6 +156,36 @@ test('approval card: Edit the arguments as JSON', async ({ page }) => {
   await expect(lastReply(page)).toContainText('"type": "edit"');
 });
 
+test('two approvals of parallel branches each get their own answer', async ({ page }) => {
+  await openPanel(page, FIXTURE_AGENT);
+  await send(page, 'two approvals');
+  const cards = page.getByRole('group', { name: /^Approval request/ });
+  await expect(cards).toHaveCount(2);
+  await idle(page);
+  const email = cards.filter({ hasText: 'send_email' });
+  const note = cards.filter({ hasText: 'post_note' });
+  await email.getByRole('button', { name: 'Approve' }).click();
+  await expect(email).toContainText('It is sent once every request has an answer.');
+  // Nothing went out yet, and the answer can still be changed.
+  await email.getByRole('button', { name: 'Change' }).click();
+  await email.getByRole('button', { name: 'Approve' }).click();
+  await note.getByRole('button', { name: 'Reject…' }).click();
+  await note.getByRole('button', { name: 'Reject', exact: true }).click();
+  await expect(page.locator('.ls-transcript')).toContainText('send_email: approve');
+  await expect(page.locator('.ls-transcript')).toContainText('post_note: reject');
+  await expect(email).toContainText('Approved');
+  await expect(note).toContainText('Rejected');
+});
+
+test("the agent's progress updates show while it works, and go when it replies", async ({ page }) => {
+  await openPanel(page, FIXTURE_AGENT);
+  await send(page, 'report progress');
+  const progress = page.locator('.ls-progress');
+  await expect(progress).toHaveText(/checked [2-5]\/6 packages/);
+  await expect(lastReply(page)).toContainText('All packages checked.');
+  await expect(progress).toHaveCount(0);
+});
+
 test('a call approved with edits shows what ran, also after a reload (gh #213)', async ({ page }) => {
   const r = await openPanel(page, FIXTURE_AGENT);
   await send(page, 'delete a file');

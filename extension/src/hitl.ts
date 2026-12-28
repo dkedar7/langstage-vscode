@@ -11,6 +11,8 @@
  * interrupt with langstage-core's `normalize_decision` and refuses one it doesn't allow.
  */
 
+import type { Decisions } from './shared/panelProtocol';
+
 /** The chat slash commands that answer an interrupt, one per canonical verb. */
 export const DECISION_COMMANDS = ['approve', 'reject', 'respond', 'edit'] as const;
 export type DecisionCommand = (typeof DECISION_COMMANDS)[number];
@@ -39,6 +41,18 @@ export interface PendingInterrupt {
   allowed: string[];
   /** How many actions it asks about: the HITL middleware wants one decision each. */
   actionCount: number;
+  /**
+   * Set when several approvals are pending together (parallel branches), each answered
+   * by its `interrupt_id`. The chat gives them all the same answer, so `allowed` above
+   * holds only the verbs every one of them allows.
+   */
+  requests?: PendingRequest[];
+}
+
+export interface PendingRequest {
+  id: string;
+  allowed: string[];
+  actionCount: number;
 }
 
 export function pendingFromFrame(frame: Record<string, unknown>): PendingInterrupt {
@@ -49,13 +63,44 @@ export function pendingFromFrame(frame: Record<string, unknown>): PendingInterru
   return { allowed, actionCount: Math.max(1, actions.length) };
 }
 
+/**
+ * What the chat waits on after a turn that raised these `interrupt` frames.
+ * `edit` is left out: one set of edited arguments can't fit two different requests.
+ */
+export function pendingFromFrames(frames: Array<Record<string, unknown>>): PendingInterrupt | undefined {
+  const byId = new Map<string, PendingRequest>();
+  for (const f of frames) {
+    if (typeof f.interrupt_id !== 'string') continue;
+    byId.set(f.interrupt_id, { id: f.interrupt_id, ...pendingFromFrame(f) });
+  }
+  if (byId.size < 2) return frames.length ? pendingFromFrame(frames[frames.length - 1]) : undefined;
+  const requests = [...byId.values()];
+  const allowed = requests[0].allowed.filter((verb) => {
+    const canon = canonicalVerb(verb);
+    return (
+      canon !== undefined &&
+      canon !== 'edit' &&
+      requests.every((r) => r.allowed.some((v) => canonicalVerb(v) === canon))
+    );
+  });
+  return { allowed, actionCount: requests[0].actionCount, requests };
+}
+
 /** Read a pending interrupt back out of a turn's result metadata. */
 export function pendingFromMetadata(value: unknown): PendingInterrupt | undefined {
   if (!value || typeof value !== 'object') return undefined;
   const v = value as Record<string, unknown>;
   if (!Array.isArray(v.allowed)) return undefined;
   const count = typeof v.actionCount === 'number' && v.actionCount > 0 ? v.actionCount : 1;
-  return { allowed: v.allowed.map((d) => String(d)), actionCount: count };
+  const pending: PendingInterrupt = { allowed: v.allowed.map((d) => String(d)), actionCount: count };
+  const requests = Array.isArray(v.requests)
+    ? v.requests.flatMap((r: unknown): PendingRequest[] => {
+        const id = (r as { id?: unknown } | null)?.id;
+        const one = pendingFromMetadata(r);
+        return typeof id === 'string' && one ? [{ id, allowed: one.allowed, actionCount: one.actionCount }] : [];
+      })
+    : [];
+  return requests.length > 1 ? { ...pending, requests } : pending;
 }
 
 export type BuildResult =
@@ -111,6 +156,26 @@ export function buildDecisions(
     decision = { type: verb, message: payload };
   }
   return { ok: true, decisions: Array.from({ length: pending.actionCount }, () => ({ ...decision })) };
+}
+
+/**
+ * {@link buildDecisions} for everything pending: the plain list for one interrupt, or
+ * the same answer for each of several, keyed by `interrupt_id`.
+ */
+export function buildAnswer(
+  command: DecisionCommand,
+  text: string,
+  pending: PendingInterrupt,
+): { ok: true; decisions: Decisions } | { ok: false; reason: string } {
+  const first = buildDecisions(command, text, pending);
+  if (!first.ok || !pending.requests) return first;
+  const decisions: Record<string, Array<Record<string, unknown>>> = {};
+  for (const request of pending.requests) {
+    const r = buildDecisions(command, text, request);
+    if (!r.ok) return r;
+    decisions[request.id] = r.decisions;
+  }
+  return { ok: true, decisions };
 }
 
 /** One row of the interrupt card: the action the agent wants to take. */

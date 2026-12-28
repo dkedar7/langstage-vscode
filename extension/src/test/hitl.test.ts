@@ -2,12 +2,14 @@
 import { test } from 'node:test';
 import * as assert from 'node:assert/strict';
 import {
+  buildAnswer,
   buildDecisions,
   buttonQuery,
   buttonTitle,
   canonicalVerb,
   isDecisionCommand,
   pendingFromFrame,
+  pendingFromFrames,
   pendingFromMetadata,
   summarizeActions,
 } from '../hitl';
@@ -103,4 +105,33 @@ test('buttons submit approve/reject and prefill respond/edit', () => {
   assert.ok(isDecisionCommand('edit'));
   assert.ok(!isDecisionCommand(undefined));
   assert.ok(!isDecisionCommand('accept'));
+});
+
+test('several approvals pending together get the same answer, each by its id', () => {
+  const ask = (id: string, allowed: string[], n = 1) => ({
+    type: 'interrupt',
+    interrupt_id: id,
+    action_requests: Array.from({ length: n }, () => ({ name: id, args: {} })),
+    allowed_decisions: allowed,
+  });
+  const frames = [ask('a', ['approve', 'edit', 'reject']), ask('b', ['accept', 'edit'], 2)];
+  // One frame, or none: as before.
+  assert.deepEqual(pendingFromFrames([frames[0]]), pendingFromFrame(frames[0]));
+  assert.equal(pendingFromFrames([]), undefined);
+
+  const built = pendingFromFrames(frames);
+  assert.ok(built);
+  // Only what both allow, and never edit: one set of arguments can't fit both.
+  assert.deepEqual(built.allowed, ['approve']);
+  const pending = pendingFromMetadata(JSON.parse(JSON.stringify(built)));
+  assert.deepEqual(pending, built);
+  assert.deepEqual(buildAnswer('approve', '', built), {
+    ok: true,
+    decisions: { a: [{ type: 'approve' }], b: [{ type: 'accept' }, { type: 'accept' }] },
+  });
+  assert.equal(buildAnswer('reject', '', built).ok, false);
+  assert.deepEqual(buildAnswer('approve', '', pendingFromFrame(frames[0])), {
+    ok: true,
+    decisions: [{ type: 'approve' }],
+  });
 });

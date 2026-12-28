@@ -4,6 +4,20 @@ Changes to the LangStage VS Code extension. The Python sidecar (`langstage-vscod
 PyPI) is released separately; its changes, and this history in full, are in the
 [repository CHANGELOG](https://github.com/dkedar7/langstage-vscode/blob/main/CHANGELOG.md).
 
+## [0.6.13] - 2026-12-28
+
+Needs sidecar 0.5.55 (`pip install -U langstage-vscode`) for both of these.
+
+### Fixed
+- **Two approvals pending at once can be answered.** When parallel branches each paused for
+  an approval, only the last card was live, and its answer was refused. Each card now takes
+  its own answer, and they are sent together after the last one; you can change an answer
+  until then. `@langstage` gives them all the same answer.
+
+### Added
+- **Progress updates.** What your agent reports with LangGraph's `get_stream_writer()` or
+  `dispatch_custom_event` shows while it works, in place of "Working…".
+
 ## [0.6.12] - 2026-12-27
 
 ### Fixed

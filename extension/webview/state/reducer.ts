@@ -11,6 +11,7 @@
  */
 import type {
   ConversationInfo,
+  Decisions,
   Frame,
   HostToWebview,
   LogEntry,
@@ -62,13 +63,21 @@ export interface InterruptItem {
   expired?: boolean;
 }
 
-/** The interrupt a conversation is paused on (M3). */
-export interface Pending {
-  /** The `key` of its interrupt item. */
+/** One request a conversation is paused on: the `key` of its interrupt item, and its frame. */
+export interface PendingCard {
   key: number;
   frame: Frame;
+}
+
+/** What a conversation is paused on (M3): one interrupt, plus any raised with it. */
+export interface Pending extends PendingCard {
+  /**
+   * The other approvals of the same pause, when parallel branches each wait for one.
+   * They are answered together, by `interrupt_id`. See {@link pendingCards}.
+   */
+  more?: PendingCard[];
   /** The decision on its way to the sidecar, until `ack` (accepted) or `error` (refused). */
-  sent?: Array<Record<string, unknown>>;
+  sent?: Decisions;
   /** The sidecar refused the last answer (`error → turn_end`, no `ack`); still pending. */
   error?: string;
   /**
@@ -90,6 +99,8 @@ export interface ConversationView {
   turn: TurnPhase;
   /** Set by an `interrupt` frame; cleared once the sidecar accepts a command (`ack`). */
   pending?: Pending;
+  /** What the running agent last said it is doing (a `progress` frame's `text`). */
+  progress?: string;
   nextKey: number;
 }
 
@@ -232,14 +243,24 @@ function closeTools(conv: ConversationView, status: 'cancelled' | 'error', error
 
 /** The turn ended: close the streaming blocks and any tool call left open. */
 function endTurn(conv: ConversationView): ConversationView {
-  return closeTools(settle(conv), 'cancelled');
+  return { ...closeTools(settle(conv), 'cancelled'), progress: undefined };
 }
 
 const asString = (x: unknown): string | undefined => (typeof x === 'string' ? x : undefined);
 
+/** Frames that make the last progress update old news. */
+const ENDS_PROGRESS = new Set([
+  'content', 'tool_end', 'interrupt', 'error', 'cancelled', 'complete', 'turn_end', 'memory_reset',
+]);
+
 /** Fold one sidecar frame into a conversation. Unknown frames leave it unchanged. */
-export function reduceFrame(conv: ConversationView, frame: Frame): ConversationView {
+export function reduceFrame(view: ConversationView, frame: Frame): ConversationView {
+  const conv = view.progress && ENDS_PROGRESS.has(frame.type) ? { ...view, progress: undefined } : view;
   switch (frame.type) {
+    case 'progress': {
+      const text = asString(frame.text)?.trim();
+      return text ? { ...conv, progress: text } : conv;
+    }
     case 'content': {
       const text = asString(frame.content) ?? '';
       if (!text) return conv;
@@ -346,8 +367,14 @@ export function reduceFrame(conv: ConversationView, frame: Frame): ConversationV
       // resumed the agent (record it on its card).
       const p = conv.pending;
       if (!p) return conv;
-      const items = p.sent
-        ? conv.items.map((it) => (it.kind === 'interrupt' && it.key === p.key ? { ...it, answer: p.sent } : it))
+      const { sent } = p;
+      const cards = new Map(pendingCards(p).map((c) => [c.key, c]));
+      const items = sent
+        ? conv.items.map((it) => {
+            const card = it.kind === 'interrupt' ? cards.get(it.key) : undefined;
+            const answer = card && (Array.isArray(sent) ? sent : sent[interruptId(card.frame) ?? '']);
+            return answer ? { ...(it as InterruptItem), answer } : it;
+          })
         : conv.items;
       return { ...conv, items, pending: undefined };
     }
@@ -364,7 +391,16 @@ export function reduceFrame(conv: ConversationView, frame: Frame): ConversationV
         });
       }
       const next = push(base, { kind: 'interrupt', key: 0, frame });
-      return { ...next, pending: { key: base.nextKey, frame } };
+      const card: PendingCard = { key: base.nextKey, frame };
+      // Another branch paused too: both wait, and are answered together. The same
+      // request asked again (or one with no id, from an older core) replaces the last.
+      const p = base.pending;
+      const id = interruptId(frame);
+      const ids = p ? pendingCards(p).map((c) => interruptId(c.frame)) : [];
+      if (p && id !== undefined && !ids.includes(undefined) && !ids.includes(id)) {
+        return { ...next, pending: { ...p, more: [...(p.more ?? []), card] } };
+      }
+      return { ...next, pending: card };
     }
     case 'memory_reset': {
       // The sidecar was replaced. An unanswered interrupt stays pending, marked as from
@@ -388,7 +424,7 @@ export function reduceFrame(conv: ConversationView, frame: Frame): ConversationV
       if (conv.pending && frame.source !== 'panel') {
         return {
           ...conv,
-          pending: { ...conv.pending, sent: undefined, error: asString(frame.error) ?? 'refused' },
+          pending: { ...conv.pending, sent: undefined, error: refusalText(conv.pending, frame) },
         };
       }
       // The turn failed: a call still open failed with it.
@@ -415,8 +451,9 @@ export function reduceFrame(conv: ConversationView, frame: Frame): ConversationV
 function expire(conv: ConversationView): ConversationView {
   const p = conv.pending;
   if (!p) return conv;
+  const keys = new Set(pendingCards(p).map((c) => c.key));
   const items = conv.items.map((it) =>
-    it.kind === 'interrupt' && it.key === p.key ? { ...it, expired: true } : it,
+    it.kind === 'interrupt' && keys.has(it.key) ? { ...it, expired: true } : it,
   );
   return { ...conv, items, pending: undefined };
 }
@@ -462,11 +499,31 @@ export function pendingInterrupt(
   return p;
 }
 
+/** Every request the conversation waits on, in the order they were asked. */
+export function pendingCards(p: Pending): PendingCard[] {
+  return [{ key: p.key, frame: p.frame }, ...(p.more ?? [])];
+}
+
+/** The id an answer to `frame` is keyed by when several approvals are pending. */
+export function interruptId(frame: Frame): string | undefined {
+  return asString(frame.interrupt_id);
+}
+
+/** Why the sidecar refused an answer. One too old to take several says only that it
+ * wants a list, so name the fix. */
+function refusalText(p: Pending, frame: Frame): string {
+  const error = asString(frame.error) ?? 'refused';
+  return p.sent && !Array.isArray(p.sent) && error.includes("non-empty 'decisions' list")
+    ? 'The installed langstage-vscode Python package is too old to answer several requests ' +
+        'at once. Update it (pip install -U langstage-vscode), then restart the agent.'
+    : error;
+}
+
 /** Whether an interrupt card's request can no longer be answered. */
 export function interruptExpired(conv: ConversationView, item: InterruptItem, durable: boolean): boolean {
   if (item.expired) return true;
   const p = conv.pending;
-  return !!p && p.key === item.key && !!p.restarted && !durable;
+  return !!p && pendingCards(p).some((c) => c.key === item.key) && !!p.restarted && !durable;
 }
 
 /**

@@ -1,6 +1,13 @@
 /** The conversation: messages, reasoning, tool cards, interrupts and errors, in order. */
-import { useEffect, useRef } from 'react';
-import { interruptExpired, pendingInterrupt, type ConversationView } from '../state/reducer';
+import { useEffect, useRef, useState } from 'react';
+import type { Decisions } from '../../src/shared/panelProtocol';
+import {
+  interruptExpired,
+  interruptId,
+  pendingCards,
+  pendingInterrupt,
+  type ConversationView,
+} from '../state/reducer';
 import { ErrorBlock } from './ErrorBlock';
 import { InterruptCard } from './InterruptCard';
 import { AssistantMessage, UserMessage } from './Message';
@@ -27,7 +34,7 @@ export function Transcript({
   conv: ConversationView;
   /** The agent's checkpointer is durable, so a restart didn't lose its memory (gh #152). */
   memoryDurable: boolean;
-  onDecide: (decisions: Array<Record<string, unknown>>) => void;
+  onDecide: (decisions: Decisions) => void;
 }) {
   const end = useRef<HTMLDivElement>(null);
   const box = useRef<HTMLDivElement>(null);
@@ -44,6 +51,21 @@ export function Transcript({
   useEffect(() => {
     if (stick.current) end.current?.scrollIntoView({ block: 'end' });
   });
+
+  // Several approvals pending together (parallel branches) are answered together:
+  // hold each card's answer until the last one is chosen.
+  const live = pendingInterrupt(conv, memoryDurable);
+  const cards = live ? pendingCards(live) : [];
+  const [drafts, setDrafts] = useState<Record<string, Array<Record<string, unknown>>>>({});
+  const draftKey = (key: number) => `${conv.id}:${key}`;
+  const choose = (key: number, decisions: Array<Record<string, unknown>>) => {
+    if (cards.length < 2) return onDecide(decisions);
+    const next = { ...drafts, [draftKey(key)]: decisions };
+    if (cards.some((c) => !next[draftKey(c.key)])) return setDrafts(next);
+    // Dropped once sent, so a refused answer leaves every card to be answered again.
+    setDrafts({});
+    onDecide(Object.fromEntries(cards.map((c) => [interruptId(c.frame) ?? '', next[draftKey(c.key)]])));
+  };
 
   const last = conv.items[conv.items.length - 1];
   const waiting = conv.turn !== 'idle' && (!last || last.kind === 'user');
@@ -84,15 +106,18 @@ export function Transcript({
           case 'tool':
             return <ToolCard key={item.key} tool={item} />;
           case 'interrupt': {
-            const live = pendingInterrupt(conv, memoryDurable);
+            const at = cards.findIndex((c) => c.key === item.key);
             return (
               <InterruptCard
                 key={item.key}
                 item={item}
                 expired={interruptExpired(conv, item, memoryDurable)}
-                pending={live?.key === item.key ? live : undefined}
+                pending={at >= 0 ? live : undefined}
                 busy={conv.turn !== 'idle'}
-                onDecide={onDecide}
+                position={at >= 0 && cards.length > 1 ? `${at + 1} of ${cards.length}` : undefined}
+                draft={at >= 0 ? drafts[draftKey(item.key)] : undefined}
+                onDecide={(decisions) => choose(item.key, decisions)}
+                onChange={() => setDrafts(({ [draftKey(item.key)]: _, ...rest }) => rest)}
               />
             );
           }
@@ -117,9 +142,10 @@ export function Transcript({
             );
         }
       })}
-      {waiting && (
-        <div className="ls-notice">
-          <Spinner /> {conv.turn === 'queued' ? 'Queued…' : 'Working…'}
+      {(waiting || (conv.turn === 'running' && conv.progress)) && (
+        <div className="ls-notice" role="status">
+          <Spinner />{' '}
+          {conv.turn === 'queued' ? 'Queued…' : <span className="ls-progress">{conv.progress ?? 'Working…'}</span>}
         </div>
       )}
       <div ref={end} />
