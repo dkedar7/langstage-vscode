@@ -272,7 +272,8 @@ export class PanelSession {
   private pushFrame(conv: Conversation, frame: Frame): void {
     // Only a deleted conversation is missing here (a turn outlives nothing else).
     if (this.conversations.get(conv.id) !== conv) return;
-    this.log(conv, { kind: 'frame', frame });
+    // A progress update is only worth showing while it is current, so it isn't kept.
+    if (frame.type !== 'progress') this.log(conv, { kind: 'frame', frame });
     this.deps.post({ v: 1, type: 'frame', conversationId: conv.id, frame });
   }
 

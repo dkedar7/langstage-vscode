@@ -4,11 +4,12 @@ import { readLaunchConfig } from './config';
 import { outdatedSidecarWarnings } from './notices';
 import {
   PendingInterrupt,
-  buildDecisions,
+  buildAnswer,
   buttonQuery,
   buttonTitle,
   isDecisionCommand,
   pendingFromFrame,
+  pendingFromFrames,
   pendingFromMetadata,
   summarizeActions,
 } from './hitl';
@@ -109,7 +110,7 @@ export async function handler(
       stream.markdown('Nothing in this conversation is waiting for a decision.');
       return result;
     }
-    const built = buildDecisions(request.command, request.prompt, pending);
+    const built = buildAnswer(request.command, request.prompt, pending);
     if (!built.ok) {
       stream.markdown(built.reason);
       renderDecisionButtons(stream, pending.allowed);
@@ -158,10 +159,16 @@ export async function handler(
     // decision the sidecar refused (an error before any `ack`): the interrupt it was
     // answering is still pending there, so keep offering the buttons.
     const refused = command.type === 'decision' && !turn.acked;
-    const stillPending = turn.interrupt ?? (refused ? pending : undefined);
+    const stillPending = pendingFromFrames(turn.interrupts) ?? (refused ? pending : undefined);
     if (stillPending) {
       metadata[PENDING_KEY] = stillPending;
-      if (refused) renderDecisionButtons(stream, stillPending.allowed);
+      if (stillPending.requests) {
+        stream.markdown(
+          `\n\nThe ${stillPending.requests.length} requests above are answered together, all ` +
+            'the same way. To answer each one, use the LangStage panel.\n',
+        );
+      }
+      renderDecisionButtons(stream, stillPending.allowed);
     }
   } catch (err) {
     // A broken sidecar must not stay cached and poison every later turn.
@@ -214,7 +221,7 @@ async function runTurn(
   stream: vscode.ChatResponseStream,
   token: vscode.CancellationToken,
 ): Promise<TurnRenderState> {
-  const render: TurnRenderState = { lastMessageId: undefined, interrupt: undefined, acked: false };
+  const render: TurnRenderState = { lastMessageId: undefined, interrupts: [], acked: false };
   // The sidecar's cooperative `cancel` (gh #67) aborts just the in-flight turn and keeps
   // the process, its session and its checkpointer alive, so memory survives a stop
   // (gh #69). The sidecar answers `cancelled` then `turn_end`, which ends the turn.
@@ -235,8 +242,10 @@ async function runTurn(
 interface TurnRenderState {
   /** `message_id` of the last `content` frame rendered in this turn (gh #108). */
   lastMessageId: string | undefined;
-  /** The interrupt this turn ended on: the conversation now waits for a decision. */
-  interrupt: PendingInterrupt | undefined;
+  /** The interrupts this turn ended on: the conversation now waits for a decision. */
+  interrupts: AgentEvent[];
+  /** The last progress update shown. */
+  progress?: string;
   /** The sidecar accepted the command (`ack`). */
   acked: boolean;
 }
@@ -292,6 +301,12 @@ function dispatch(
       stream.markdown(`\n\n${status} \`${String(event.name ?? 'tool')}\`\n`);
       break;
     }
+    case 'progress': {
+      const text = String(event.text ?? '').trim();
+      if (text && text !== turn.progress) stream.progress(text);
+      turn.progress = text;
+      break;
+    }
     case 'extraction':
       if (event.extracted_type === 'todos' && Array.isArray(event.data)) {
         stream.markdown('\n\n**Tasks**\n');
@@ -304,10 +319,10 @@ function dispatch(
       break;
     case 'interrupt': {
       // HITL: show what the agent wants to do and a button per verb the frame's
-      // `allowed_decisions` lists. A button submits `@langstage /<verb>` in this chat;
+      // `allowed_decisions` lists (rendered at the end of the turn). A button submits `@langstage /<verb>` in this chat;
       // the handler turns that into a `decision` on the same session (see hitl.ts).
       const pending = pendingFromFrame(event);
-      turn.interrupt = pending;
+      turn.interrupts.push(event);
       const lines = ['\n\n⚠️ **The agent is waiting for your decision.**\n'];
       for (const action of summarizeActions(event)) {
         lines.push(`\n- **${action.name}**${action.description ? `: ${action.description}` : ''}\n`);
@@ -318,8 +333,7 @@ function dispatch(
       if (!pending.allowed.length) {
         lines.push('\nThe request lists no decisions the chat can send.\n');
       }
-      stream.markdown(lines.join(''));
-      renderDecisionButtons(stream, pending.allowed);
+      stream.markdown(lines.join('')); // the buttons follow once the turn has ended
       break;
     }
     case 'error':

@@ -131,9 +131,11 @@ fallback.
 - Replies stream in as markdown.
 - Tool calls appear as collapsible cards with the arguments, the result, the status and
   the duration. Reasoning appears in a collapsed block. A `write_todos` plan shows as a
-  live **Tasks** checklist.
+  live **Tasks** checklist. Progress your agent reports with LangGraph's
+  `get_stream_writer()` shows while it works.
 - **Approval cards** for human-in-the-loop interrupts, with **Approve**, **Reject** (with
-  an optional reason), **Respond**, and **Edit** (the arguments as JSON).
+  an optional reason), **Respond**, and **Edit** (the arguments as JSON). When parallel branches
+  each ask for one, every card takes its own answer.
 - **Stop** cancels a turn, and the agent still remembers the conversation.
 - **Several conversations per workspace**, each with its own memory. Transcripts are saved
   on this machine and come back after a window reload.

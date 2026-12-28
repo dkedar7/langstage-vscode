@@ -232,6 +232,7 @@ code, pre { font-family: var(--ls-mono); font-size: 0.92em; }
   border-left: 3px solid var(--ls-bad); padding: 2px 0 2px 8px;
 }
 .ls-interrupt-answer { display: flex; align-items: center; gap: 6px; font-size: 0.92em; color: var(--ls-muted); }
+.ls-progress { overflow-wrap: anywhere; min-width: 0; }
 .ls-memory-reset {
   border: 1px dashed var(--ls-warn); border-radius: 4px; padding: 6px 10px; font-size: 0.92em;
   background: color-mix(in srgb, var(--ls-warn) 6%, transparent);

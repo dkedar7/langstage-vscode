@@ -2,6 +2,27 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.5.55] / [Extension 0.6.13] - 2026-12-28
+
+### Fixed
+- **Two approvals pending at once can be answered.** When parallel branches each paused for
+  an approval, only the last was tracked, and every answer was refused because it didn't say
+  which approval it was for. The panel now takes an answer on each card and sends them
+  together after the last one; you can change an answer until then. `--repl` asks for each
+  in turn. `@langstage` gives them all the same answer, with the verbs they all allow.
+  On the wire, `decision` takes `{interrupt_id: [decisions]}` (new capability
+  `decision_map`). After a restart with a durable checkpointer, all of them are still
+  answerable.
+
+### Added
+- **Progress updates.** What a tool or node reports with LangGraph's `get_stream_writer()`
+  or `dispatch_custom_event` ("checked 12/30 packages") shows in the panel and in
+  `@langstage` while it works, in place of "Working…". It is a new `progress` frame, and
+  isn't saved in the transcript.
+
+### Changed
+- Needs langstage-core 1.0.82 or newer.
+
 ## [Extension 0.6.12] - 2026-12-27
 
 ### Fixed

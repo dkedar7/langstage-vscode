@@ -8,6 +8,7 @@ test('parseWebviewMessage accepts every well-formed message', () => {
     { v: 1, type: 'ui/ready' },
     { v: 1, type: 'send', conversationId: 'c', text: 'hi' },
     { v: 1, type: 'decide', conversationId: 'c', decisions: [{ type: 'approve' }] },
+    { v: 1, type: 'decide', conversationId: 'c', decisions: { i1: [{ type: 'approve' }], i2: [{ type: 'reject' }] } },
     { v: 1, type: 'cancel', conversationId: 'c' },
     { v: 1, type: 'conversation/new' },
     { v: 1, type: 'conversation/switch', conversationId: 'c' },
@@ -32,6 +33,9 @@ test('parseWebviewMessage rejects wrong versions, types and field types', () => 
     { v: 1, type: 'send', conversationId: 'c' },
     { v: 1, type: 'send', conversationId: 'c', text: 5 },
     { v: 1, type: 'decide', conversationId: 'c', decisions: 'approve' },
+    { v: 1, type: 'decide', conversationId: 'c', decisions: {} },
+    { v: 1, type: 'decide', conversationId: 'c', decisions: { i1: [] } },
+    { v: 1, type: 'decide', conversationId: 'c', decisions: { i1: [{ type: 'approve' }], i2: 'approve' } },
     { v: 1, type: 'decide', conversationId: 'c', decisions: [['approve']] },
     { v: 1, type: 'openExternal' },
   ];

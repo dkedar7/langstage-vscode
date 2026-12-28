@@ -10,6 +10,8 @@ too quick to stop reliably. This graph fills those two gaps, with no model and n
 - ``"delete a file"``: a ``delete_file`` tool call paused for approval; an edit announces
   the call again with the edited arguments, as HumanInTheLoopMiddleware does, and the
   result names the file that was deleted;
+- ``"two approvals"``: two parallel branches that each wait for their own approval;
+- ``"report progress"``: a step that reports progress for a few seconds, then replies;
 - ``"count slowly"``: streams numbered tokens half a second apart (30 s in all), so Stop lands
   mid-turn;
 - anything else: echoes the message.
@@ -28,6 +30,7 @@ from langchain_core.language_models import BaseChatModel
 from langchain_core.messages import AIMessage, AIMessageChunk, BaseMessage
 from langchain_core.outputs import ChatGeneration, ChatGenerationChunk, ChatResult
 from langchain_core.tools import tool
+from langgraph.config import get_stream_writer
 from langgraph.graph import END, START, MessagesState, StateGraph
 from langgraph.prebuilt import ToolNode
 from langgraph.types import interrupt
@@ -119,20 +122,52 @@ def _agent(state: MessagesState) -> dict:
     return {"messages": [AIMessage(content=f"(hitl fixture) You said: {_last_human(state['messages'])}")]}
 
 
+def _branch(name: str):
+    def node(state: MessagesState) -> dict:
+        answer = interrupt(
+            {
+                "action_requests": [{"name": name, "args": {}}],
+                "review_configs": [{"action_name": name, "allowed_decisions": ["approve", "reject"]}],
+            }
+        )["decisions"][0]
+        return {"messages": [AIMessage(f"{name}: {answer['type']}")]}
+
+    return node
+
+
+def _progress(state: MessagesState) -> dict:
+    write = get_stream_writer()
+    for i in range(1, 7):
+        write({"progress": f"checked {i}/6 packages"})
+        time.sleep(0.5)
+    return {"messages": [AIMessage("All packages checked.")]}
+
+
+def _route(state: MessagesState):
+    text = _last_human(state["messages"]).lower()
+    if "delete a file" in text:
+        return "propose_delete"
+    if "two approvals" in text:
+        return ["send_email", "post_note"]
+    return "progress" if "report progress" in text else "agent"
+
+
 _builder = StateGraph(MessagesState)
+_builder.add_node("send_email", _branch("send_email"))
+_builder.add_node("post_note", _branch("post_note"))
+_builder.add_node("progress", _progress)
 _builder.add_node("agent", _agent)
 _builder.add_node("propose_delete", lambda state: {"messages": [_delete_call("prod.db")]})
 _builder.add_node("delete_gate", _delete_gate)
 _builder.add_node("delete_run", ToolNode([delete_file]))
 _builder.add_node("delete_done", lambda state: {"messages": [AIMessage("Done deleting.")]})
 _builder.add_conditional_edges(
-    START,
-    lambda state: "propose_delete" if "delete a file" in _last_human(state["messages"]).lower() else "agent",
-    ["propose_delete", "agent"],
+    START, _route, ["propose_delete", "agent", "send_email", "post_note", "progress"]
 )
 _builder.add_edge("propose_delete", "delete_gate")
 _builder.add_edge("delete_gate", "delete_run")
 _builder.add_edge("delete_run", "delete_done")
 _builder.add_edge("delete_done", END)
-_builder.add_edge("agent", END)
+for _name in ("agent", "send_email", "post_note", "progress"):
+    _builder.add_edge(_name, END)
 graph = _builder.compile()

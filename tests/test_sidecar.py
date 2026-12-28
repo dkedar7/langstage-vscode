@@ -1422,17 +1422,17 @@ def test_repl_sink_tracks_pending_interrupt_and_clears_it_on_the_next_ack():
     from langstage_vscode.sidecar import _ReplSink
 
     sink = _ReplSink(io.StringIO(), io.StringIO(), as_json=True)
-    assert sink.pending_interrupt is None
+    assert sink.pending_interrupts == []
     sink.write(json.dumps({"type": "ack", "ref": "message"}) + "\n")
     frame = {"type": "interrupt", "action_requests": [], "allowed_decisions": ["approve"]}
     sink.write(json.dumps(frame) + "\n")
     sink.write(json.dumps({"type": "turn_end", "session_id": "repl"}) + "\n")
-    assert sink.pending_interrupt == frame  # survives turn_end: that IS the pending state
+    assert sink.pending_interrupts == [frame]  # survives turn_end: that IS the pending state
     sink.write(json.dumps({"type": "ack", "ref": "decision"}) + "\n")
-    assert sink.pending_interrupt is None
+    assert sink.pending_interrupts == []
     sink.write(json.dumps({"type": "content", "content": "resumed"}) + "\n")
     sink.write(json.dumps({"type": "turn_end", "session_id": "repl"}) + "\n")
-    assert sink.pending_interrupt is None
+    assert sink.pending_interrupts == []
 
 
 def test_repl_bare_verb_answers_the_pending_interrupt_and_resumes_the_turn():

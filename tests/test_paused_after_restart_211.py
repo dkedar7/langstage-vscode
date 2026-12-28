@@ -70,9 +70,9 @@ def test_a_message_after_a_restart_is_refused_not_dropped():
     assert not any(f.get("message_dropped") for f in frames)
 
 
-def test_a_thread_that_is_not_paused_reads_as_none():
-    from langstage_vscode.sidecar import _saved_interrupt
+def test_a_thread_that_is_not_paused_has_no_saved_interrupts():
+    from langstage_vscode.sidecar import _saved_interrupts
 
     saver = InMemorySaver()
-    assert _saved_interrupt(type("A", (), {"graph": _graph(saver)})(), "nobody") is None
-    assert _saved_interrupt(object(), "s") is None
+    assert _saved_interrupts(type("A", (), {"graph": _graph(saver)})(), "nobody") == []
+    assert _saved_interrupts(object(), "s") == []

@@ -22,11 +22,14 @@ from tests.test_sidecar import _isolate_config
 
 README = Path(__file__).resolve().parent.parent / "README.md"
 
-EXPECTED_CAPABILITIES = ["message", "decision", "cancel", "shutdown", "checkpointer"]
+EXPECTED_CAPABILITIES = ["message", "decision", "cancel", "shutdown", "checkpointer",
+                         "decision_map"]
 
 # What each capability names: a command the stdio loop handles, or a field of `ready`.
 COMMAND_CAPABILITIES = {"message", "decision", "cancel", "shutdown"}
 READY_FIELD_CAPABILITIES = {"checkpointer"}
+# A form of the `decision` command; tests/test_parallel_approvals.py answers with it.
+FORM_CAPABILITIES = {"decision_map"}
 
 
 def _graph():
@@ -85,7 +88,7 @@ def test_ready_is_still_the_first_frame_and_a_turn_follows_as_before():
 
 def test_every_capability_names_something_real():
     # A new capability has to be classified here, with a check that it is real.
-    assert set(CAPABILITIES) == COMMAND_CAPABILITIES | READY_FIELD_CAPABILITIES
+    assert set(CAPABILITIES) == COMMAND_CAPABILITIES | READY_FIELD_CAPABILITIES | FORM_CAPABILITIES
 
     # Each command capability is a type the loop handles: it never gets the "unknown
     # command type" error (a control that it does for a made-up type is below).
@@ -151,6 +154,6 @@ def test_the_real_sidecar_process_sends_the_handshake_first(tmp_path):
 def test_the_readme_documents_the_handshake():
     text = README.read_text(encoding="utf-8")
     assert '"protocol": 1' in text
-    assert '"capabilities": ["message", "decision", "cancel", "shutdown", "checkpointer"]' in text
+    assert '"capabilities": ["message", "decision", "cancel", "shutdown", "checkpointer", "decision_map"]' in text
     for cap in EXPECTED_CAPABILITIES:
         assert f"`{cap}`" in text, cap
