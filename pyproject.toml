@@ -47,6 +47,12 @@ dependencies = [
     "langstage-core[agui]>=1.0.62",
 ]
 
+[project.urls]
+Homepage = "https://github.com/dkedar7/langstage-vscode"
+Documentation = "https://dkedar7.github.io/langstage-docs/stages/vscode/"
+Issues = "https://github.com/dkedar7/langstage-vscode/issues"
+Changelog = "https://github.com/dkedar7/langstage-vscode/blob/main/CHANGELOG.md"
+
 [project.optional-dependencies]
 # Redundant since AG-UI moved into base deps (core 1.0); kept as a no-op alias so
 # existing `pip install langstage-vscode[agui]` scripts/READMEs still resolve.
