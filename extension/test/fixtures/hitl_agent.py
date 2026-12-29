@@ -11,6 +11,8 @@ too quick to stop reliably. This graph fills those two gaps, with no model and n
   the call again with the edited arguments, as HumanInTheLoopMiddleware does, and the
   result names the file that was deleted;
 - ``"two approvals"``: two parallel branches that each wait for their own approval;
+- ``"two actions"``: one interrupt about two actions that allow different verbs; the reply
+  echoes the decisions, in order;
 - ``"report progress"``: a step that reports progress for a few seconds, then replies;
 - ``"count slowly"``: streams numbered tokens half a second apart (30 s in all), so Stop lands
   mid-turn;
@@ -44,6 +46,18 @@ WRITE_REQUEST: dict[str, Any] = {
         }
     ],
     "allowed_decisions": ["approve", "edit", "reject", "respond"],
+}
+
+# HumanInTheLoopMiddleware's shape for parallel tool calls.
+TWO_ACTIONS: dict[str, Any] = {
+    "action_requests": [
+        {"name": "delete_file", "args": {"path": "a.txt"}},
+        {"name": "send_note", "args": {"text": "hi"}},
+    ],
+    "review_configs": [
+        {"action_name": "delete_file", "allowed_decisions": ["approve", "reject"]},
+        {"action_name": "send_note", "allowed_decisions": ["approve", "edit", "reject"]},
+    ],
 }
 
 
@@ -116,6 +130,9 @@ def _agent(state: MessagesState) -> dict:
     if "write a file" in text:
         decision = interrupt(WRITE_REQUEST)
         decisions = decision.get("decisions") if isinstance(decision, dict) else decision
+        return {"messages": [AIMessage(content=f"Resumed with {json.dumps(decisions, sort_keys=True)}")]}
+    if "two actions" in text:
+        decisions = interrupt(TWO_ACTIONS)["decisions"]
         return {"messages": [AIMessage(content=f"Resumed with {json.dumps(decisions, sort_keys=True)}")]}
     if "count slowly" in text:
         return {"messages": [_counter.invoke(state["messages"])]}

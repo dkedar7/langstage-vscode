@@ -4,6 +4,16 @@ Changes to the LangStage VS Code extension. The Python sidecar (`langstage-vscod
 PyPI) is released separately; its changes, and this history in full, are in the
 [repository CHANGELOG](https://github.com/dkedar7/langstage-vscode/blob/main/CHANGELOG.md).
 
+## [0.6.14] - 2026-12-28
+
+### Added
+- **Answer each action on its own** (gh #186). When one approval asks about several actions
+  (parallel tool calls), the panel gives each its own buttons, so you can approve one and
+  reject another. Each action offers only what it allows; before, the card showed the verbs
+  of all of them together, and some were refused. The answers go together after the last one
+  and can be changed until then. **Approve all** and **Reject all** still answer in one click.
+  `@langstage` gives every action the same answer.
+
 ## [0.6.13] - 2026-12-28
 
 Needs sidecar 0.5.55 (`pip install -U langstage-vscode`) for both of these.

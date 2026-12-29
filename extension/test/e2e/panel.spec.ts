@@ -156,6 +156,42 @@ test('approval card: Edit the arguments as JSON', async ({ page }) => {
   await expect(lastReply(page)).toContainText('"type": "edit"');
 });
 
+test('each action of one approval gets its own answer (gh #186)', async ({ page }) => {
+  await openPanel(page, FIXTURE_AGENT);
+  await send(page, 'two actions');
+  const c = card(page);
+  const del = c.getByRole('group', { name: /delete_file/ });
+  const note = c.getByRole('group', { name: /send_note/ });
+  // Each action offers its own verbs, not the union of both.
+  await expect(del.getByRole('button')).toHaveText(['Approve', 'Reject…']);
+  await expect(note.getByRole('button')).toHaveText(['Approve', 'Edit…', 'Reject…']);
+  await expect(c.getByRole('button', { name: 'Approve all' })).toBeVisible();
+
+  await del.getByRole('button', { name: 'Approve' }).click();
+  await expect(c).toContainText('1 of 2 answered. They are sent together after the last one.');
+  await expect(c.getByRole('button', { name: 'Approve all' })).toHaveCount(0);
+  await del.getByRole('button', { name: 'Change' }).click();
+  await del.getByRole('button', { name: 'Reject…' }).click();
+  await del.getByRole('textbox').fill('keep it');
+  await del.getByRole('button', { name: 'Reject', exact: true }).click();
+  await note.getByRole('button', { name: 'Edit…' }).click();
+  await note.getByRole('textbox').fill('{"text": "hello"}');
+  await note.getByRole('button', { name: 'Approve with edits' }).click();
+
+  await expect(lastReply(page)).toContainText(
+    '[{"message": "keep it", "type": "reject"}, {"edited_action": {"args": {"text": "hello"}, "name": "send_note"}, "type": "edit"}]',
+  );
+  await expect(c).toContainText('delete_file: Rejected: keep it · send_note: Approved with edited arguments');
+});
+
+test('Approve all answers every action at once (gh #186)', async ({ page }) => {
+  await openPanel(page, FIXTURE_AGENT);
+  await send(page, 'two actions');
+  await card(page).getByRole('button', { name: 'Approve all' }).click();
+  await expect(lastReply(page)).toContainText('[{"type": "approve"}, {"type": "approve"}]');
+  await expect(card(page)).toContainText('Approved');
+});
+
 test('two approvals of parallel branches each get their own answer', async ({ page }) => {
   await openPanel(page, FIXTURE_AGENT);
   await send(page, 'two approvals');
