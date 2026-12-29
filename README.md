@@ -511,7 +511,7 @@ conversation's session, and the resumed turn streams into the chat like any othe
   is listed and can be answered from `--repl`.
 - An interrupt that asks about several actions at once gets the same decision for each.
   So do several approvals pending together (parallel branches), with the verbs they all
-  allow and never `edit`. The panel answers each approval on its own.
+  allow and never `edit`. The panel answers each action and each approval on its own.
 - While the agent is paused, a plain message is not sent (it could not reach the agent).
   The chat shows the buttons again instead.
 - With an in-memory checkpointer the pending interrupt lives in the sidecar process. If

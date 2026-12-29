@@ -2,7 +2,7 @@
 import { test } from 'node:test';
 import * as assert from 'node:assert/strict';
 import type { Frame } from '../../src/shared/panelProtocol';
-import { cardVerbs, customDecisions, describeAnswer, editDecisions, simpleDecisions } from '../state/decisions';
+import { actionFrames, cardVerbs, customDecisions, describeAnswer, editDecisions, simpleDecisions } from '../state/decisions';
 
 const HITL: Frame = {
   type: 'interrupt',
@@ -68,6 +68,37 @@ test('edit: the edited action gets edited_action, the others are approved', () =
   const r2 = editDecisions(editOnly, 0, '{"path": "z.txt", "content": "x"}');
   assert.ok(r2.ok);
   assert.deepEqual(r2.decisions[1], { type: 'edit', edited_action: { name: 'delete_file', args: { path: 'b.txt' } } });
+});
+
+test('actionFrames: each action keeps only the verbs it allows (gh #186)', () => {
+  const verbs = (f: Frame) => actionFrames(f).map((one) => cardVerbs(one).map((v) => v.verb));
+  const [del, write] = [
+    { action_name: 'delete_file', allowed_decisions: ['approve', 'reject'] },
+    { action_name: 'write_file', allowed_decisions: ['approve', 'edit'] },
+  ];
+  // As many configs as actions: paired by position, as core does.
+  assert.deepEqual(verbs({ ...HITL, review_configs: [write, del] }), [['approve', 'edit'], ['approve', 'reject']]);
+  // Otherwise by name; an action without its own list keeps the frame's.
+  const three = [...(HITL.action_requests as unknown[]), { name: 'other', args: {} }];
+  const mixed = verbs({ ...HITL, action_requests: three, review_configs: [del, write] });
+  assert.deepEqual(mixed.slice(0, 2), [['approve', 'edit'], ['approve', 'reject']]);
+  assert.equal(mixed[2].length, 5);
+  assert.equal(verbs(HITL)[0].length, 5);
+  // One action: the frame itself.
+  const one: Frame = { ...HITL, action_requests: [{ name: 'x' }] };
+  assert.equal(actionFrames(one)[0], one);
+  // Each frame builds exactly one decision, for its own action.
+  const second = editDecisions(actionFrames(HITL)[1], 0, '{"path": "c.txt"}');
+  assert.ok(second.ok);
+  assert.deepEqual(second.decisions, [
+    { type: 'edit', edited_action: { name: 'delete_file', args: { path: 'c.txt' } } },
+  ]);
+});
+
+test('answers that differ are listed by action', () => {
+  const mixed = [{ type: 'approve' }, { type: 'reject', message: 'no' }];
+  assert.equal(describeAnswer(mixed, HITL), 'write_file: Approved · delete_file: Rejected: no');
+  assert.equal(describeAnswer([{ type: 'approve' }, { type: 'approve' }], HITL), 'Approved');
 });
 
 test('custom verbs and the answer summary', () => {

@@ -41,6 +41,31 @@ export function cardVerbs(frame: Frame): CardVerb[] {
   return out.sort((a, b) => (a.canon ? ORDER[a.canon] : 9) - (b.canon ? ORDER[b.canon] : 9));
 }
 
+/**
+ * One frame per action the interrupt asks about, each with the verbs that action allows,
+ * so every action can be answered on its own (gh #186). The frame's own
+ * `allowed_decisions` is the union over its actions; `review_configs` says which belong to
+ * which, paired as core pairs them: by index when the lists are the same length, else by
+ * `action_name`.
+ */
+export function actionFrames(frame: Frame): Frame[] {
+  const requests = Array.isArray(frame.action_requests) ? frame.action_requests : [];
+  if (requests.length < 2) return [frame];
+  const configs = Array.isArray(frame.review_configs) ? frame.review_configs : [];
+  return requests.map((request, i) => {
+    const config =
+      configs.length === requests.length
+        ? configs[i]
+        : configs.find((c) => c?.action_name !== undefined && c.action_name === (request as { name?: unknown })?.name);
+    const own = (config as { allowed_decisions?: unknown } | undefined)?.allowed_decisions;
+    return {
+      ...frame,
+      action_requests: [request],
+      allowed_decisions: Array.isArray(own) && own.length ? own : frame.allowed_decisions,
+    };
+  });
+}
+
 /** Approve, reject (optional reason) or respond (text): the same answer for every action. */
 export function simpleDecisions(
   frame: Frame,
@@ -92,8 +117,18 @@ export function customDecisions(frame: Frame, verb: string): BuildResult {
   return { ok: true, decisions: Array.from({ length: actionCount }, () => ({ type: verb })) };
 }
 
-/** A one-line account of how an interrupt was answered, for the card once accepted. */
-export function describeAnswer(decisions: Array<Record<string, unknown>>): string {
+/**
+ * A one-line account of how an interrupt was answered, for the card once accepted. Answers
+ * that differ are listed by action, when `frame` says what the actions are.
+ */
+export function describeAnswer(decisions: Array<Record<string, unknown>>, frame?: Frame): string {
+  if (frame && decisions.length > 1) {
+    const each = decisions.map((one) => describeAnswer([one]));
+    const actions = summarizeActions(frame);
+    if (actions.length === each.length && each.some((text) => text !== each[0])) {
+      return each.map((text, i) => `${actions[i].name}: ${text}`).join(' · ');
+    }
+  }
   const d = decisions.find((x) => canonicalVerb(String(x.type)) === 'edit') ?? decisions[0];
   if (!d) return 'Answered';
   const verb = String(d.type);

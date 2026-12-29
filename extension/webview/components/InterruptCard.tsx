@@ -8,12 +8,15 @@
  * card in the transcript rather than a modal, Reject takes an optional reason, Respond
  * answers in words, a custom verb gets a generic button, and a decision the sidecar
  * refuses (`error → turn_end`, no `ack`) keeps the card live with the error shown.
- * Re-themed with `--vscode-*` variables.
+ * Re-themed with `--vscode-*` variables. An interrupt about several actions (parallel tool
+ * calls) takes an answer for each, from the verbs that action allows (gh #186).
  */
 import { useState } from 'react';
 import { summarizeActions } from '../../src/hitl';
 import type { BuildResult } from '../../src/hitl';
+import type { Frame } from '../../src/shared/panelProtocol';
 import {
+  actionFrames,
   cardVerbs,
   customDecisions,
   describeAnswer,
@@ -23,42 +26,27 @@ import {
 import type { InterruptItem, Pending } from '../state/reducer';
 import { Spinner, StatusMark } from './icons';
 
-type Form = { kind: 'reject' | 'respond'; text: string } | { kind: 'edit'; index: number; text: string };
+type Form = { kind: 'reject' | 'respond'; text: string } | { kind: 'edit'; text: string };
+type Decision = Record<string, unknown>;
 
-export function InterruptCard({
-  item,
-  pending,
-  expired = false,
-  busy,
-  position,
-  draft,
+/** The buttons, and the form some of them open, that answer one action. */
+function ActionAnswer({
+  frame,
+  id,
+  sending,
   onDecide,
-  onChange,
 }: {
-  item: InterruptItem;
-  /** It can no longer be answered (the agent restarted and lost it). */
-  expired?: boolean;
-  /** Set when this card is the conversation's pending interrupt. */
-  pending: Pending | undefined;
-  /** A turn is queued or running in this conversation. */
-  busy: boolean;
-  /** "1 of 2" when several requests wait together, else undefined. */
-  position?: string;
-  /** The answer chosen for this card, held until the others have one too. */
-  draft?: Array<Record<string, unknown>>;
-  /** Take the chosen answer back. */
-  onChange?: () => void;
-  onDecide: (decisions: Array<Record<string, unknown>>) => void;
+  /** The interrupt, narrowed to this action (`actionFrames`). */
+  frame: Frame;
+  /** The form field's element id. */
+  id: string;
+  sending: boolean;
+  onDecide: (decision: Decision) => void;
 }) {
   const [form, setForm] = useState<Form | undefined>();
   const [invalid, setInvalid] = useState<string | undefined>();
-  const frame = item.frame;
-  const actions = summarizeActions(frame);
+  const action = summarizeActions(frame)[0];
   const verbs = cardVerbs(frame);
-  const waiting = !!pending;
-  const live = waiting && !draft;
-  const sending = waiting && (!!pending.sent || busy);
-  const canEdit = live && verbs.some((v) => v.canon === 'edit');
 
   const submit = (r: BuildResult) => {
     if (!r.ok) {
@@ -67,48 +55,22 @@ export function InterruptCard({
     }
     setInvalid(undefined);
     setForm(undefined);
-    onDecide(r.decisions);
+    onDecide(r.decisions[0]);
   };
 
-  const openEdit = (index: number) =>
-    setForm({ kind: 'edit', index, text: JSON.stringify(actions[index]?.args ?? {}, null, 2) });
-
   return (
-    <div
-      className={`ls-interrupt${waiting ? ' ls-interrupt-live' : ''}`}
-      role="group"
-      aria-label={position ? `Approval request ${position}` : 'Approval request'}
-    >
-      <div className="ls-interrupt-title">
-        {waiting ? 'The agent is waiting for your decision' : 'The agent asked for a decision'}
-        {position && <span className="ls-muted"> ({position})</span>}
-      </div>
-      {actions.map((a, i) => (
-        <div key={i} className="ls-interrupt-action">
-          <div className="ls-interrupt-action-head">
-            <code className="ls-tool-name">{a.name}</code>
-            {canEdit && actions.length > 1 && (
-              <button type="button" className="ls-link" disabled={sending} onClick={() => openEdit(i)}>
-                Edit arguments
-              </button>
-            )}
-          </div>
-          {a.description && <div className="ls-pre">{a.description}</div>}
-          {a.args !== undefined && <pre className="ls-block">{JSON.stringify(a.args, null, 2)}</pre>}
-        </div>
-      ))}
-
-      {live && form && (
+    <>
+      {form && (
         <div className="ls-interrupt-form">
-          <label className="ls-section-label" htmlFor={`ls-form-${item.key}`}>
+          <label className="ls-section-label" htmlFor={id}>
             {form.kind === 'edit'
-              ? `Arguments for ${actions[form.index]?.name ?? 'the action'} (JSON)`
+              ? `Arguments for ${action.name} (JSON)`
               : form.kind === 'reject'
                 ? 'Reason (optional)'
                 : 'Your response'}
           </label>
           <textarea
-            id={`ls-form-${item.key}`}
+            id={id}
             className={form.kind === 'edit' ? 'ls-json' : undefined}
             rows={form.kind === 'edit' ? 6 : 2}
             value={form.text}
@@ -127,7 +89,7 @@ export function InterruptCard({
               onClick={() =>
                 submit(
                   form.kind === 'edit'
-                    ? editDecisions(frame, form.index, form.text)
+                    ? editDecisions(frame, 0, form.text)
                     : simpleDecisions(frame, form.kind, form.text),
                 )
               }
@@ -141,7 +103,7 @@ export function InterruptCard({
         </div>
       )}
 
-      {live && !form && (
+      {!form && (
         <div className="ls-interrupt-buttons">
           {verbs.map(({ verb, canon }) => {
             switch (canon) {
@@ -155,7 +117,9 @@ export function InterruptCard({
               case 'edit':
                 return (
                   <button key={verb} type="button" className="ls-btn-secondary" disabled={sending}
-                    onClick={() => openEdit(0)}>
+                    onClick={() =>
+                      setForm({ kind: 'edit', text: JSON.stringify(action.args ?? {}, null, 2) })
+                    }>
                     Edit…
                   </button>
                 );
@@ -187,10 +151,137 @@ export function InterruptCard({
           )}
         </div>
       )}
+      {invalid && <div className="ls-error-text" role="alert">{invalid}</div>}
+    </>
+  );
+}
+
+export function InterruptCard({
+  item,
+  pending,
+  expired = false,
+  busy,
+  position,
+  draft,
+  onDecide,
+  onChange,
+}: {
+  item: InterruptItem;
+  /** It can no longer be answered (the agent restarted and lost it). */
+  expired?: boolean;
+  /** Set when this card is the conversation's pending interrupt. */
+  pending: Pending | undefined;
+  /** A turn is queued or running in this conversation. */
+  busy: boolean;
+  /** "1 of 2" when several requests wait together, else undefined. */
+  position?: string;
+  /** The answer chosen for this card, held until the others have one too. */
+  draft?: Array<Record<string, unknown>>;
+  /** Take the chosen answer back. */
+  onChange?: () => void;
+  onDecide: (decisions: Array<Record<string, unknown>>) => void;
+}) {
+  // Answers chosen so far, one per action; they go together once every action has one.
+  const [answers, setAnswers] = useState<Array<Decision | undefined>>([]);
+  const frame = item.frame;
+  const actions = summarizeActions(frame);
+  const frames = actionFrames(frame);
+  const several = frames.length > 1;
+  const waiting = !!pending;
+  const live = waiting && !draft;
+  const sending = waiting && (!!pending.sent || busy);
+  const chosen = answers.filter(Boolean).length;
+
+  const decide = (index: number, decision: Decision) => {
+    const next = frames.map((_, i) => (i === index ? decision : answers[i]));
+    if (next.some((d) => !d)) return setAnswers(next);
+    // Dropped once given, so a refused or changed answer starts again from every action.
+    setAnswers([]);
+    onDecide(next as Decision[]);
+  };
+  /** One verb for every action, when they all allow it. */
+  const forAll = (command: 'approve' | 'reject') => {
+    const each = frames.map((f) => simpleDecisions(f, command));
+    return each.every((r) => r.ok) ? each.flatMap((r) => (r.ok ? r.decisions : [])) : undefined;
+  };
+  const approveAll = several ? forAll('approve') : undefined;
+  const rejectAll = several ? forAll('reject') : undefined;
+
+  return (
+    <div
+      className={`ls-interrupt${waiting ? ' ls-interrupt-live' : ''}`}
+      role="group"
+      aria-label={position ? `Approval request ${position}` : 'Approval request'}
+    >
+      <div className="ls-interrupt-title">
+        {waiting ? 'The agent is waiting for your decision' : 'The agent asked for a decision'}
+        {position && <span className="ls-muted"> ({position})</span>}
+      </div>
+      {actions.map((a, i) => (
+        <div
+          key={i}
+          className="ls-interrupt-action"
+          {...(several && { role: 'group', 'aria-label': `Action ${i + 1} of ${actions.length}: ${a.name}` })}
+        >
+          <div className="ls-interrupt-action-head">
+            <code className="ls-tool-name">{a.name}</code>
+          </div>
+          {a.description && <div className="ls-pre">{a.description}</div>}
+          {a.args !== undefined && <pre className="ls-block">{JSON.stringify(a.args, null, 2)}</pre>}
+          {several && live && !answers[i] && (
+            <ActionAnswer
+              frame={frames[i]}
+              id={`ls-form-${item.key}-${i}`}
+              sending={sending}
+              onDecide={(d) => decide(i, d)}
+            />
+          )}
+          {several && live && answers[i] && (
+            <div className="ls-interrupt-answer">
+              <StatusMark status="success" /> {describeAnswer([answers[i]])}
+              <button
+                type="button"
+                className="ls-link"
+                onClick={() => setAnswers(frames.map((_, j) => (j === i ? undefined : answers[j])))}
+              >
+                Change
+              </button>
+            </div>
+          )}
+        </div>
+      ))}
+
+      {!several && live && (
+        <ActionAnswer
+          frame={frame}
+          id={`ls-form-${item.key}`}
+          sending={sending}
+          onDecide={(d) => decide(0, d)}
+        />
+      )}
+      {several && live && !sending && chosen > 0 && (
+        <div className="ls-muted">
+          {chosen} of {frames.length} answered. They are sent together after the last one.
+        </div>
+      )}
+      {several && live && chosen === 0 && (approveAll || rejectAll) && (
+        <div className="ls-interrupt-buttons">
+          {approveAll && (
+            <button type="button" className="ls-btn-secondary" disabled={sending} onClick={() => onDecide(approveAll)}>
+              Approve all
+            </button>
+          )}
+          {rejectAll && (
+            <button type="button" className="ls-btn-secondary" disabled={sending} onClick={() => onDecide(rejectAll)}>
+              Reject all
+            </button>
+          )}
+        </div>
+      )}
 
       {waiting && draft && !sending && (
         <div className="ls-interrupt-answer">
-          <StatusMark status="success" /> {describeAnswer(draft)}. It is sent once every request
+          <StatusMark status="success" /> {describeAnswer(draft, frame)}. It is sent once every request
           has an answer.
           <button type="button" className="ls-link" onClick={onChange}>
             Change
@@ -202,7 +293,6 @@ export function InterruptCard({
           <Spinner /> Sending your decision…
         </div>
       )}
-      {invalid && <div className="ls-error-text" role="alert">{invalid}</div>}
       {live && pending.error && !sending && (
         <div className="ls-interrupt-refused" role="alert">
           <strong>The agent refused this answer.</strong> The request is still pending.
@@ -211,7 +301,7 @@ export function InterruptCard({
       )}
       {item.answer && (
         <div className="ls-interrupt-answer">
-          <StatusMark status="success" /> {describeAnswer(item.answer)}
+          <StatusMark status="success" /> {describeAnswer(item.answer, frame)}
         </div>
       )}
       {expired && (
