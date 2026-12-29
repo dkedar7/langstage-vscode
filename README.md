@@ -300,6 +300,10 @@ $ echo $?
 2
 ```
 
+Your own `interrupt(...)` returns `True` when you approve, `False` when you reject and your text
+when you respond, so `if interrupt("Send it?"):` works. Add
+`"allowed_decisions": ["approve", "reject"]` to the payload to get `{"decisions": [...]}` instead.
+
 The `action:` name is the waiting tool (or your own `interrupt(...)` payload's `action`). For
 LangChain's `HumanInTheLoopMiddleware` it is the tool's name, e.g. `action: delete_file`. If
 several tools are waiting and they don't allow the same decisions, each is listed with its own:
