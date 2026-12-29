@@ -2,6 +2,16 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.5.56] - 2026-12-29
+
+### Changed
+- **Rejecting a plain `interrupt("Send it?")` no longer runs the action** (gh langstage
+  #276), in the panel, `@langstage` and `--repl`. The answer was a dict, which is true in
+  LangGraph's documented `if interrupt(...):`. Your graph now gets `True`, `False` or the
+  typed text. If it reads `interrupt(...)["decisions"]`, add
+  `"allowed_decisions": ["approve", "reject"]` to the payload to keep the list.
+  `HumanInTheLoopMiddleware` approvals are unchanged. Needs langstage-core 1.1.0.
+
 ## [Extension 0.6.14] - 2026-12-28
 
 ### Added

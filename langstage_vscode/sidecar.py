@@ -51,7 +51,7 @@ from langstage_core import apply_workspace, load_agent_spec, workspace_root
 from langstage_core.console import agent_stdout_to_stderr, safe_write
 # Decision-verb matching (core >= 1.0.37, gh #117/#114): canonical verbs plus the legacy
 # aliases (accept/ignore/response), which both drivers validate a decision against.
-from langstage_core.resume import decision_problems, normalize_decision
+from langstage_core.resume import decision_problems, decisions_resume, normalize_decision
 
 DEFAULT_MAX_RESULT_LEN = 50_000
 
@@ -700,7 +700,7 @@ def _resume_payload(
                 f"one by its interrupt_id: {{interrupt_id: [decisions]}} for {ids}"
             )
         refusal = _decisions_refusal(decisions, frames[0], session_id)
-        return (None, refusal) if refusal else ({"decisions": decisions}, None)
+        return (None, refusal) if refusal else (decisions_resume(decisions), None)
 
     by_id = {f.get("interrupt_id"): f for f in frames}
     unknown = [k for k in decisions if k not in by_id]
@@ -716,8 +716,8 @@ def _resume_payload(
         if refusal:
             return None, refusal
     if len(frames) == 1:
-        return {"decisions": next(iter(decisions.values()))}, None
-    return {iid: {"decisions": answer} for iid, answer in decisions.items()}, None
+        return decisions_resume(next(iter(decisions.values()))), None
+    return decisions_resume(decisions), None
 
 
 def _decisions_refusal(

@@ -202,3 +202,24 @@ def test_help_names_the_demo_tools_trigger_phrases(capsys):
     for phrase in (demo_tools.TOOL_TRIGGER, demo_tools.REASONING_TRIGGER,
                    demo_tools.INTERRUPT_TRIGGER):
         assert f"'{phrase}'" in help_text, phrase
+
+
+# ── gh langstage #276: Reject on a plain interrupt() doesn't run the action ───
+
+
+@pytest.mark.parametrize("decision, reply", [
+    ({"type": "approve"}, "sent"),
+    ({"type": "reject", "message": "not now"}, "cancelled"),
+])
+def test_a_plain_interrupt_gets_true_or_false(decision, reply):
+    def send(state):
+        return {"messages": [AIMessage("sent" if interrupt("Send it?") else "cancelled")]}
+
+    b = StateGraph(MessagesState)
+    b.add_node("send", send)
+    b.add_edge(START, "send")
+    turns = _drive_turns(b.compile(checkpointer=InMemorySaver()), [
+        {"type": "message", "session_id": "s", "content": "go"},
+        {"type": "decision", "session_id": "s", "decisions": [decision]},
+    ])
+    assert "".join(f["content"] for f in turns[1] if f["type"] == "content") == reply
