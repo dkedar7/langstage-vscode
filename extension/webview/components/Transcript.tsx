@@ -14,7 +14,7 @@ import { AssistantMessage, UserMessage } from './Message';
 import { ReasoningBlock } from './ReasoningBlock';
 import { ToolCard } from './ToolCard';
 import { Spinner } from './icons';
-import { nextStick } from '../state/follow';
+import { followEnd, nextStick } from '../state/follow';
 
 /** Label only the first reply block of a turn (tool cards and reasoning may precede it). */
 function firstReplyOfTurn(conv: ConversationView, index: number): boolean {
@@ -36,20 +36,22 @@ export function Transcript({
   memoryDurable: boolean;
   onDecide: (decisions: Decisions) => void;
 }) {
-  const end = useRef<HTMLDivElement>(null);
   const box = useRef<HTMLDivElement>(null);
   const stick = useRef(true);
   const lastTop = useRef(0);
-  const sent = conv.items.filter((item) => item.kind === 'user').length;
+  const sent = conv.items.filter(
+    (item) => item.kind === 'user' || (item.kind === 'interrupt' && item.answer),
+  ).length;
 
-  // Sending a message means the reader wants to see the reply: follow again.
+  // Sending a message or answering an approval means the reader wants to see what comes
+  // next: follow again. The last answer can be given well above the end (gh #219).
   useEffect(() => {
     stick.current = true;
   }, [sent]);
 
   // Follow the stream while the reader is at the bottom; stop if they scroll up.
   useEffect(() => {
-    if (stick.current) end.current?.scrollIntoView({ block: 'end' });
+    if (stick.current && box.current) lastTop.current = followEnd(box.current);
   });
 
   // Several approvals pending together (parallel branches) are answered together:
@@ -148,7 +150,6 @@ export function Transcript({
           {conv.turn === 'queued' ? 'Queued…' : <span className="ls-progress">{conv.progress ?? 'Working…'}</span>}
         </div>
       )}
-      <div ref={end} />
     </div>
   );
 }

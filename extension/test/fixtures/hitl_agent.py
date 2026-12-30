@@ -13,6 +13,8 @@ too quick to stop reliably. This graph fills those two gaps, with no model and n
 - ``"two approvals"``: two parallel branches that each wait for their own approval;
 - ``"two actions"``: one interrupt about two actions that allow different verbs; the reply
   echoes the decisions, in order;
+- ``"tall actions"``: one interrupt whose six actions are together taller than the panel, then
+  a reply that is too;
 - ``"report progress"``: a step that reports progress for a few seconds, then replies;
 - ``"count slowly"``: streams numbered tokens half a second apart (30 s in all), so Stop lands
   mid-turn;
@@ -58,6 +60,14 @@ TWO_ACTIONS: dict[str, Any] = {
         {"action_name": "delete_file", "allowed_decisions": ["approve", "reject"]},
         {"action_name": "send_note", "allowed_decisions": ["approve", "edit", "reject"]},
     ],
+}
+
+
+_TALL = ("first", "second", "third", "fourth", "fifth", "sixth")
+_TALL_TEXT = "\n".join(f"line {i}" for i in range(40))
+TALL_ACTIONS: dict[str, Any] = {
+    "action_requests": [{"name": n, "args": {"text": _TALL_TEXT}} for n in _TALL],
+    "review_configs": [{"action_name": n, "allowed_decisions": ["approve", "reject"]} for n in _TALL],
 }
 
 
@@ -134,6 +144,9 @@ def _agent(state: MessagesState) -> dict:
     if "two actions" in text:
         decisions = interrupt(TWO_ACTIONS)["decisions"]
         return {"messages": [AIMessage(content=f"Resumed with {json.dumps(decisions, sort_keys=True)}")]}
+    if "tall actions" in text:
+        interrupt(TALL_ACTIONS)
+        return {"messages": [AIMessage(content="\n\n".join([*(f"Wrote part {i}." for i in range(40)), "All six done."]))]}
     if "count slowly" in text:
         return {"messages": [_counter.invoke(state["messages"])]}
     return {"messages": [AIMessage(content=f"(hitl fixture) You said: {_last_human(state['messages'])}")]}
