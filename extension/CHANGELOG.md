@@ -4,6 +4,14 @@ Changes to the LangStage VS Code extension. The Python sidecar (`langstage-vscod
 PyPI) is released separately; its changes, and this history in full, are in the
 [repository CHANGELOG](https://github.com/dkedar7/langstage-vscode/blob/main/CHANGELOG.md).
 
+## [Extension] - Unreleased
+
+### Fixed
+- **The panel keeps following the conversation** (gh #219). It could still stop on its own
+  when a line at the end went away, and the approval card then landed below the view.
+  Answering an approval now also brings you to what comes next, when you gave the last
+  answer from higher up in a tall card.
+
 ## [0.6.14] - 2026-12-28
 
 ### Added

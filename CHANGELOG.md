@@ -2,6 +2,14 @@
 
 All notable changes to this project will be documented in this file.
 
+## [Extension] - Unreleased
+
+### Fixed
+- **The panel keeps following the conversation** (gh #219). It could still stop on its own
+  when a line at the end went away, and the approval card then landed below the view.
+  Answering an approval now also brings you to what comes next, when you gave the last
+  answer from higher up in a tall card.
+
 ## [0.5.56] - 2026-12-29
 
 ### Changed
