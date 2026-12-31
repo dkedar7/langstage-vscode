@@ -35,6 +35,7 @@ export function Composer({
       <textarea
         ref={ref}
         rows={3}
+        dir="auto"
         value={text}
         placeholder="Message your agent (Enter to send, Shift+Enter for a newline)"
         aria-label="Message"

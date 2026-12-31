@@ -135,6 +135,11 @@ code, pre { font-family: var(--ls-mono); font-size: 0.92em; }
 }
 @keyframes ls-blink { 50% { opacity: 0; } }
 
+/* Each paragraph reads in its own direction, so Hebrew and Arabic keep their word order. */
+.ls-pre, .ls-md p, .ls-md li, .ls-md h1, .ls-md h2, .ls-md h3, .ls-md h4, .ls-md th, .ls-md td {
+  unicode-bidi: plaintext;
+}
+
 .ls-md > :first-child { margin-top: 0; }
 .ls-md > :last-child { margin-bottom: 0; }
 .ls-md p, .ls-md ul, .ls-md ol, .ls-md table, .ls-md blockquote { margin: 0.4em 0; }

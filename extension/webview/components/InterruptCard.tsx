@@ -11,7 +11,7 @@
  * Re-themed with `--vscode-*` variables. An interrupt about several actions (parallel tool
  * calls) takes an answer for each, from the verbs that action allows (gh #186).
  */
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { summarizeActions } from '../../src/hitl';
 import type { BuildResult } from '../../src/hitl';
 import type { Frame } from '../../src/shared/panelProtocol';
@@ -47,6 +47,12 @@ function ActionAnswer({
   const [invalid, setInvalid] = useState<string | undefined>();
   const action = summarizeActions(frame)[0];
   const verbs = cardVerbs(frame);
+  const formBox = useRef<HTMLDivElement>(null);
+  const formKind = form?.kind;
+  // Opening a form makes the card taller: bring its buttons into view too.
+  useEffect(() => {
+    if (formKind) formBox.current?.scrollIntoView({ block: 'nearest' });
+  }, [formKind]);
 
   const submit = (r: BuildResult) => {
     if (!r.ok) {
@@ -61,7 +67,7 @@ function ActionAnswer({
   return (
     <>
       {form && (
-        <div className="ls-interrupt-form">
+        <div className="ls-interrupt-form" ref={formBox}>
           <label className="ls-section-label" htmlFor={id}>
             {form.kind === 'edit'
               ? `Arguments for ${action.name} (JSON)`
@@ -118,7 +124,7 @@ function ActionAnswer({
                 return (
                   <button key={verb} type="button" className="ls-btn-secondary" disabled={sending}
                     onClick={() =>
-                      setForm({ kind: 'edit', text: JSON.stringify(action.args ?? {}, null, 2) })
+                      setForm({ kind: 'edit', text: JSON.stringify(action.args ?? (action.unnamed && action.details) ?? {}, null, 2) })
                     }>
                     Edit…
                   </button>
@@ -163,6 +169,8 @@ export function InterruptCard({
   busy,
   position,
   draft,
+  answers,
+  onAnswers,
   onDecide,
   onChange,
 }: {
@@ -177,12 +185,16 @@ export function InterruptCard({
   position?: string;
   /** The answer chosen for this card, held until the others have one too. */
   draft?: Array<Record<string, unknown>>;
+  /**
+   * Answers chosen so far, one per action; they go together once every action has one.
+   * Kept by the transcript, so they are still there after a look at another conversation.
+   */
+  answers: Array<Decision | undefined>;
+  onAnswers: (answers: Array<Decision | undefined>) => void;
   /** Take the chosen answer back. */
   onChange?: () => void;
   onDecide: (decisions: Array<Record<string, unknown>>) => void;
 }) {
-  // Answers chosen so far, one per action; they go together once every action has one.
-  const [answers, setAnswers] = useState<Array<Decision | undefined>>([]);
   const frame = item.frame;
   const actions = summarizeActions(frame);
   const frames = actionFrames(frame);
@@ -194,9 +206,9 @@ export function InterruptCard({
 
   const decide = (index: number, decision: Decision) => {
     const next = frames.map((_, i) => (i === index ? decision : answers[i]));
-    if (next.some((d) => !d)) return setAnswers(next);
+    if (next.some((d) => !d)) return onAnswers(next);
     // Dropped once given, so a refused or changed answer starts again from every action.
-    setAnswers([]);
+    onAnswers([]);
     onDecide(next as Decision[]);
   };
   /** One verb for every action, when they all allow it. */
@@ -223,11 +235,14 @@ export function InterruptCard({
           className="ls-interrupt-action"
           {...(several && { role: 'group', 'aria-label': `Action ${i + 1} of ${actions.length}: ${a.name}` })}
         >
-          <div className="ls-interrupt-action-head">
-            <code className="ls-tool-name">{a.name}</code>
-          </div>
+          {!(a.unnamed && (a.description || a.details)) && (
+            <div className="ls-interrupt-action-head">
+              <code className="ls-tool-name">{a.name}</code>
+            </div>
+          )}
           {a.description && <div className="ls-pre">{a.description}</div>}
           {a.args !== undefined && <pre className="ls-block">{JSON.stringify(a.args, null, 2)}</pre>}
+          {a.details && <pre className="ls-block">{JSON.stringify(a.details, null, 2)}</pre>}
           {several && live && !answers[i] && (
             <ActionAnswer
               frame={frames[i]}
@@ -242,7 +257,7 @@ export function InterruptCard({
               <button
                 type="button"
                 className="ls-link"
-                onClick={() => setAnswers(frames.map((_, j) => (j === i ? undefined : answers[j])))}
+                onClick={() => onAnswers(frames.map((_, j) => (j === i ? undefined : answers[j])))}
               >
                 Change
               </button>

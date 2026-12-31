@@ -93,7 +93,29 @@ test('action summaries read all three wire shapes', () => {
     summarizeActions({ action_requests: [{ action_request: { action: 'confirm' }, description: 'Sure?' }] }),
     [{ name: 'confirm', description: 'Sure?', args: undefined }],
   );
-  assert.deepEqual(summarizeActions({}), [{ name: 'an action' }]);
+  assert.deepEqual(summarizeActions({}), [{ name: 'an action', unnamed: true }]);
+});
+
+test('a request that names no action still shows all it says (gh #221)', () => {
+  const one = (request: unknown) => summarizeActions({ action_requests: [request] })[0];
+  assert.deepEqual(one('Delete /srv/data?'), { name: 'an action', unnamed: true, description: 'Delete /srv/data?' });
+  assert.deepEqual(one({ question: 'Refund this order?', amount: 129.5 }), {
+    name: 'an action', unnamed: true, description: 'Refund this order?', args: undefined, details: { amount: 129.5 },
+  });
+  assert.deepEqual(one({ message: 'Ship it?', files: ['a', 'b'] }).details, { files: ['a', 'b'] });
+  assert.deepEqual(one({ total: 3 }).details, { total: 3 });
+  // A named action doesn't hide the rest of its payload either.
+  assert.deepEqual(one({ action: 'refund', order: 'A-17', amount: 129.5 }), {
+    name: 'refund', description: undefined, args: undefined, details: { order: 'A-17', amount: 129.5 },
+  });
+});
+
+test("the middleware's default description doesn't repeat the arguments", () => {
+  const args = { path: 'a.txt' };
+  const [a] = summarizeActions({
+    action_requests: [{ name: 'write', args, description: "Tool execution requires approval\n\nTool: write\nArgs: {'path': 'a.txt'}" }],
+  });
+  assert.deepEqual(a, { name: 'write', description: 'Tool execution requires approval', args });
 });
 
 test('buttons submit approve/reject and prefill respond/edit', () => {

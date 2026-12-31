@@ -26,6 +26,9 @@ function firstReplyOfTurn(conv: ConversationView, index: number): boolean {
   return true;
 }
 
+/** No action of the card answered yet (one array, so the card sees no change). */
+const NONE: [] = [];
+
 export function Transcript({
   conv,
   memoryDurable,
@@ -59,6 +62,7 @@ export function Transcript({
   const live = pendingInterrupt(conv, memoryDurable);
   const cards = live ? pendingCards(live) : [];
   const [drafts, setDrafts] = useState<Record<string, Array<Record<string, unknown>>>>({});
+  const [answers, setAnswers] = useState<Record<string, Array<Record<string, unknown> | undefined>>>({});
   const draftKey = (key: number) => `${conv.id}:${key}`;
   const choose = (key: number, decisions: Array<Record<string, unknown>>) => {
     if (cards.length < 2) return onDecide(decisions);
@@ -118,6 +122,8 @@ export function Transcript({
                 busy={conv.turn !== 'idle'}
                 position={at >= 0 && cards.length > 1 ? `${at + 1} of ${cards.length}` : undefined}
                 draft={at >= 0 ? drafts[draftKey(item.key)] : undefined}
+                answers={answers[draftKey(item.key)] ?? NONE}
+                onAnswers={(next) => setAnswers((all) => ({ ...all, [draftKey(item.key)]: next }))}
                 onDecide={(decisions) => choose(item.key, decisions)}
                 onChange={() => setDrafts(({ [draftKey(item.key)]: _, ...rest }) => rest)}
               />
