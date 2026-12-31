@@ -325,9 +325,14 @@ function dispatch(
       turn.interrupts.push(event);
       const lines = ['\n\n⚠️ **The agent is waiting for your decision.**\n'];
       for (const action of summarizeActions(event)) {
-        lines.push(`\n- **${action.name}**${action.description ? `: ${action.description}` : ''}\n`);
-        if (action.args !== undefined) {
-          lines.push('\n  ```json\n  ' + JSON.stringify(action.args, null, 2).replace(/\n/g, '\n  ') + '\n  ```\n');
+        lines.push(
+          action.unnamed && action.description
+            ? `\n- ${action.description}\n`
+            : `\n- **${action.name}**${action.description ? `: ${action.description}` : ''}\n`,
+        );
+        for (const shown of [action.args, action.details]) {
+          if (shown === undefined) continue;
+          lines.push('\n  ```json\n  ' + JSON.stringify(shown, null, 2).replace(/\n/g, '\n  ') + '\n  ```\n');
         }
       }
       if (!pending.allowed.length) {

@@ -11,6 +11,14 @@ PyPI) is released separately; its changes, and this history in full, are in the
   when a line at the end went away, and the approval card then landed below the view.
   Answering an approval now also brings you to what comes next, when you gave the last
   answer from higher up in a tall card.
+- **An approval card shows what it asks** (gh #221). A graph's own `interrupt("Send it?")` or
+  `interrupt({"question": ..., "amount": ...})` showed only "an action" next to Approve. The
+  card and `@langstage` now show the question and every other value in the request.
+- Answers already given on a card with several actions are kept when you look at another
+  conversation and come back.
+- **Reject…** and **Respond…** scroll their buttons into view.
+- Cards for `HumanInTheLoopMiddleware` no longer show the arguments twice.
+- Hebrew and Arabic text reads in the right order.
 
 ## [0.6.14] - 2026-12-28
 

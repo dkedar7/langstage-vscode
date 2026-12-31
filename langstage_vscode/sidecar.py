@@ -1513,6 +1513,7 @@ class _OneShotSink:
         self.saw_error = False
         self.saw_interrupt = False
         self.printed_reply = False
+        self._line_open = False  # reply text is on stdout with no newline after it yet
         # The `message_id` of the last content frame rendered (gh #108 boundaries).
         self._message_id: Any = None
 
@@ -1568,7 +1569,7 @@ class _OneShotSink:
             if text:
                 safe_write(text, self._out)
                 self._out.flush()
-                self.printed_reply = True
+                self.printed_reply = self._line_open = True
         elif ftype == "error":
             # stdout stays the clean reply channel; surface the failure on stderr.
             safe_write(f"error: {frame.get('error', '')}\n", self._err)
@@ -1587,6 +1588,7 @@ class _OneShotSink:
             # notice on stderr (stdout stays the clean reply channel, exactly like the
             # error path) so a paused agent isn't invisible. The full request is on the
             # --json stream for a consumer that needs the payload.
+            self.close_reply()  # in a terminal the notice starts on its own line
             safe_write(
                 _format_interrupt_notice(frame, repl=self._interrupt_answerable), self._err
             )
@@ -1596,7 +1598,8 @@ class _OneShotSink:
         """Terminate a live human-mode reply with the trailing newline the old
         ``print(reply)`` added, so the shell prompt returns on its own line. No-op in
         ``--json`` mode and when the turn produced no ``content``."""
-        if self.printed_reply:
+        if self._line_open:
+            self._line_open = False
             safe_write("\n", self._out)
             self._out.flush()
 

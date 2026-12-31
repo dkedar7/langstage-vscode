@@ -13,6 +13,8 @@ too quick to stop reliably. This graph fills those two gaps, with no model and n
 - ``"two approvals"``: two parallel branches that each wait for their own approval;
 - ``"two actions"``: one interrupt about two actions that allow different verbs; the reply
   echoes the decisions, in order;
+- ``"plain question"``: a graph's own ``interrupt({"question": ..., "amount": ...})``, with no
+  action named;
 - ``"tall actions"``: one interrupt whose six actions are together taller than the panel, then
   a reply that is too;
 - ``"report progress"``: a step that reports progress for a few seconds, then replies;
@@ -144,6 +146,9 @@ def _agent(state: MessagesState) -> dict:
     if "two actions" in text:
         decisions = interrupt(TWO_ACTIONS)["decisions"]
         return {"messages": [AIMessage(content=f"Resumed with {json.dumps(decisions, sort_keys=True)}")]}
+    if "plain question" in text:
+        sent = interrupt({"question": "Send the refund?", "amount": "40 EUR"})
+        return {"messages": [AIMessage("Sent." if sent else "Not sent.")]}
     if "tall actions" in text:
         interrupt(TALL_ACTIONS)
         return {"messages": [AIMessage(content="\n\n".join([*(f"Wrote part {i}." for i in range(40)), "All six done."]))]}

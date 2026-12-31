@@ -181,8 +181,27 @@ export function buildAnswer(
 /** One row of the interrupt card: the action the agent wants to take. */
 export interface ActionSummary {
   name: string;
+  /** Set when the request names no action: it is a question, and `name` is a stand-in. */
+  unnamed?: true;
   description?: string;
   args?: unknown;
+  /** Whatever else the request carries, so the reader sees all of what they approve. */
+  details?: Record<string, unknown>;
+}
+
+const DESCRIBED_KEYS = new Set([
+  'name', 'action', 'tool', 'args', 'description', 'action_request', 'config', 'type',
+  'id', 'tool_call_id', 'interrupt_id', 'allowed_decisions', 'review_configs',
+]);
+const QUESTION_KEYS = ['description', 'question', 'message', 'prompt', 'title'];
+
+/**
+ * The description without the raw arguments HumanInTheLoopMiddleware adds by default
+ * ("...\n\nTool: x\nArgs: {...}"): the name and the arguments are shown on their own.
+ */
+function withoutArgs(description: string, name: string): string {
+  const at = description.indexOf(`\n\nTool: ${name}\nArgs: {`);
+  return at >= 0 && description.endsWith('}') ? description.slice(0, at) : description;
 }
 
 /**
@@ -190,28 +209,48 @@ export interface ActionSummary {
  * HumanInTheLoopMiddleware's `{"name", "args", "description"}`; a HumanInterrupt LIST
  * unwrapped to `{"action", "args"}` (gh #44); and a single `interrupt({...})` object
  * nested as `{"action_request": {"action", ...}, "description"}` (gh #101). A keyed-dict
- * interrupt may name a `tool`.
+ * interrupt may name a `tool`. A graph's own `interrupt("Send it?")` or
+ * `interrupt({"question": ..., "amount": ...})` names no action: the question is the
+ * description and the rest of the payload the details (gh #221).
  */
 export function summarizeActions(frame: Record<string, unknown>): ActionSummary[] {
   const requests = Array.isArray(frame.action_requests) ? frame.action_requests : [];
   const out: ActionSummary[] = [];
   for (const raw of requests) {
-    if (!raw || typeof raw !== 'object') continue;
+    if (raw === null || raw === undefined || raw === '') continue;
+    if (typeof raw !== 'object') {
+      out.push({ name: 'an action', unnamed: true, description: String(raw) });
+      continue;
+    }
     const req = raw as Record<string, unknown>;
     const nested =
       req.action_request && typeof req.action_request === 'object'
         ? (req.action_request as Record<string, unknown>)
         : undefined;
     const src = nested ?? req;
-    const name = src.name ?? src.action ?? req.tool ?? 'an action';
-    const description = req.description ?? src.description;
+    const named = src.name ?? src.action ?? req.tool;
+    const name = String(named ?? 'an action');
+    const extra: Record<string, unknown> = {};
+    for (const part of nested ? [req, nested] : [req])
+      for (const [k, v] of Object.entries(part)) if (!DESCRIBED_KEYS.has(k)) extra[k] = v;
+    let description = req.description ?? src.description;
+    if (typeof description !== 'string' || !description) {
+      description = undefined;
+      const key = named === undefined && QUESTION_KEYS.find((k) => typeof extra[k] === 'string' && extra[k]);
+      if (key) {
+        description = extra[key];
+        delete extra[key];
+      }
+    }
     out.push({
-      name: String(name),
-      description: typeof description === 'string' && description ? description : undefined,
+      name,
+      ...(named === undefined && { unnamed: true as const }),
+      description: description === undefined ? undefined : withoutArgs(String(description), name),
       args: src.args,
+      ...(Object.keys(extra).length > 0 && { details: extra }),
     });
   }
-  return out.length ? out : [{ name: 'an action' }];
+  return out.length ? out : [{ name: 'an action', unnamed: true }];
 }
 
 /** Button label for an advertised verb. */

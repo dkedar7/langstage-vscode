@@ -358,3 +358,17 @@ def test_repl_names_the_tool_and_the_answer_still_resumes(tmp_path):
     assert proc.returncode == 0, proc.stderr
     assert "  action: delete_file   allowed: " in proc.stderr, proc.stderr
     assert "done" in proc.stdout
+
+
+def test_the_notice_starts_on_its_own_line_after_a_reply():
+    import io
+
+    from langstage_vscode.sidecar import _OneShotSink
+
+    both = io.StringIO()  # a terminal: stdout and stderr on one screen
+    sink = _OneShotSink(both, both, as_json=False)
+    sink.write('{"type": "content", "content": "Scanning.", "message_id": "m"}\n')
+    sink.write('{"type": "interrupt", "action_requests": ["Go on?"], "allowed_decisions": ["approve"]}\n')
+    sink.close_reply()
+    assert both.getvalue().startswith("Scanning.\ninterrupt: ")
+    assert not both.getvalue().endswith("\n\n")
