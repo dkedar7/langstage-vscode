@@ -9,6 +9,8 @@ async function start(page: Page, agent: string): Promise<Relay> {
 }
 async function send(page: Page, text: string): Promise<void> {
   await page.getByLabel('Message').fill(text);
+  // Enter does nothing until the panel has shown the last turn's end.
+  await expect(page.getByRole('button', { name: 'Send', exact: true })).toBeEnabled();
   await page.getByLabel('Message').press('Enter');
 }
 const card = (page: Page) => page.getByRole('group', { name: 'Approval request' }).last();
@@ -42,7 +44,6 @@ test('opening Respond brings its button into view', async ({ page }) => {
   const r = await start(page, 'demo');
   for (const text of ['use a tool', 'use a tool', 'ask me first']) {
     const n = r.frames('turn_end').length;
-    await expect(page.getByLabel('Message')).toBeEnabled();
     await send(page, text);
     await expect.poll(() => r.frames('turn_end').length).toBeGreaterThan(n);
   }
