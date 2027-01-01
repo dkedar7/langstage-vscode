@@ -238,7 +238,9 @@ export function summarizeActions(frame: Record<string, unknown>): ActionSummary[
     const extra: Record<string, unknown> = {};
     for (const part of nested ? [req, nested] : [req])
       for (const [k, v] of Object.entries(part)) {
-        if (DESCRIBED_KEYS.has(k) || k === (key ?? 'tool')) continue;
+        if (DESCRIBED_KEYS.has(k)) continue;
+        // The name, and a second key that only repeats it.
+        if ((k === 'tool' || k === 'action' || k === 'name') && (v == null || v === named)) continue;
         if (toolCall && (k === 'type' || k === 'id')) continue;
         extra[k] = v;
       }
