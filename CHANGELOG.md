@@ -11,7 +11,10 @@ All notable changes to this project will be documented in this file.
   answer from higher up in a tall card.
 - **An approval card shows what it asks** (gh #221). A graph's own `interrupt("Send it?")` or
   `interrupt({"question": ..., "amount": ...})` showed only "an action" next to Approve. The
-  card and `@langstage` now show the question and every other value in the request.
+  card and `@langstage` now show the question and every other value in the request, such as the
+  name in `{"action": "delete_customer", "name": "Acme Corp"}`.
+- **Edit…** opens with the values in the request instead of `{}`, and isn't offered for a question
+  with nothing to edit (gh #204).
 - Answers already given on a card with several actions are kept when you look at another
   conversation and come back.
 - **Reject…** and **Respond…** scroll their buttons into view.

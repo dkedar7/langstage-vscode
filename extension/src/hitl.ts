@@ -190,8 +190,8 @@ export interface ActionSummary {
 }
 
 const DESCRIBED_KEYS = new Set([
-  'name', 'action', 'tool', 'args', 'description', 'action_request', 'config', 'type',
-  'id', 'tool_call_id', 'interrupt_id', 'allowed_decisions', 'review_configs',
+  'args', 'description', 'action_request', 'config', 'tool_call_id', 'interrupt_id',
+  'allowed_decisions', 'review_configs',
 ]);
 const QUESTION_KEYS = ['description', 'question', 'message', 'prompt', 'title'];
 
@@ -211,7 +211,9 @@ function withoutArgs(description: string, name: string): string {
  * nested as `{"action_request": {"action", ...}, "description"}` (gh #101). A keyed-dict
  * interrupt may name a `tool`. A graph's own `interrupt("Send it?")` or
  * `interrupt({"question": ..., "amount": ...})` names no action: the question is the
- * description and the rest of the payload the details (gh #221).
+ * description and the rest of the payload the details (gh #221). Only the value used as the
+ * name is left out of the details: `{"action": "delete_customer", "name": "Acme Corp"}` must
+ * still say which customer.
  */
 export function summarizeActions(frame: Record<string, unknown>): ActionSummary[] {
   const requests = Array.isArray(frame.action_requests) ? frame.action_requests : [];
@@ -228,11 +230,20 @@ export function summarizeActions(frame: Record<string, unknown>): ActionSummary[
         ? (req.action_request as Record<string, unknown>)
         : undefined;
     const src = nested ?? req;
-    const named = src.name ?? src.action ?? req.tool;
+    // `name` next to a `tool` or `action` is one of the request's values, not its name.
+    const key = (['tool', 'action', 'name'] as const).find((k) => src[k] != null);
+    const named = key ? src[key] : (req.tool ?? undefined);
+    const toolCall = req.type === 'tool_call'; // LangChain's own marks, not the graph's
     const name = String(named ?? 'an action');
     const extra: Record<string, unknown> = {};
     for (const part of nested ? [req, nested] : [req])
-      for (const [k, v] of Object.entries(part)) if (!DESCRIBED_KEYS.has(k)) extra[k] = v;
+      for (const [k, v] of Object.entries(part)) {
+        if (DESCRIBED_KEYS.has(k)) continue;
+        // The name, and a second key that only repeats it.
+        if ((k === 'tool' || k === 'action' || k === 'name') && (v == null || v === named)) continue;
+        if (toolCall && (k === 'type' || k === 'id')) continue;
+        extra[k] = v;
+      }
     let description = req.description ?? src.description;
     if (typeof description !== 'string' || !description) {
       description = undefined;

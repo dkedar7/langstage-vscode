@@ -46,7 +46,9 @@ function ActionAnswer({
   const [form, setForm] = useState<Form | undefined>();
   const [invalid, setInvalid] = useState<string | undefined>();
   const action = summarizeActions(frame)[0];
-  const verbs = cardVerbs(frame);
+  // What Edit opens: the arguments, or the values of a request that has none.
+  const editable = action.args ?? action.details;
+  const verbs = cardVerbs(frame).filter((v) => v.canon !== 'edit' || editable !== undefined);
   const formBox = useRef<HTMLDivElement>(null);
   const formKind = form?.kind;
   // Opening a form makes the card taller: bring its buttons into view too.
@@ -124,7 +126,7 @@ function ActionAnswer({
                 return (
                   <button key={verb} type="button" className="ls-btn-secondary" disabled={sending}
                     onClick={() =>
-                      setForm({ kind: 'edit', text: JSON.stringify(action.args ?? (action.unnamed && action.details) ?? {}, null, 2) })
+                      setForm({ kind: 'edit', text: JSON.stringify(editable, null, 2) })
                     }>
                     Edit…
                   </button>
