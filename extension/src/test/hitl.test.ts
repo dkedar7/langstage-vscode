@@ -110,6 +110,17 @@ test('a request that names no action still shows all it says (gh #221)', () => {
   });
 });
 
+test('only the value used as the name is left out of the details', () => {
+  const one = (request: unknown) => summarizeActions({ action_requests: [request] })[0];
+  const named = one({ action: 'delete_customer', name: 'Acme Corp' });
+  assert.equal(named.name, 'delete_customer');
+  assert.deepEqual(named.details, { name: 'Acme Corp' });
+  assert.deepEqual(one({ question: 'Delete this record?', id: 4711 }).details, { id: 4711 });
+  assert.deepEqual(one({ question: 'Open a ticket?', type: 'P1 outage' }).details, { type: 'P1 outage' });
+  assert.deepEqual(one({ tool: 'send', args: { to: 'a' } }), { name: 'send', description: undefined, args: { to: 'a' } });
+  assert.equal(one({ name: 'send', args: {}, id: 'call_1', type: 'tool_call' }).details, undefined);
+});
+
 test("the middleware's default description doesn't repeat the arguments", () => {
   const args = { path: 'a.txt' };
   const [a] = summarizeActions({
